@@ -3,7 +3,17 @@ import { InternalError, type JibError } from '@jib/errors'
 import type { Logger } from '@jib/logging'
 import type { Paths } from '@jib/paths'
 import { sourcesProbe } from '@jib/sources'
+import { stateAcquireLock, stateLoad, stateSave } from '@jib/state'
 import { deployRun } from '@/flows/deploy/run.ts'
+
+const defaultDeps = {
+  probe: sourcesProbe,
+  deploy: deployRun,
+  acquireLock: stateAcquireLock,
+  load: stateLoad,
+  save: stateSave,
+}
+
 /** Parses `poll_interval`, defaulting to 5 minutes only for invalid raw strings. */
 export function watcherParsePollInterval(raw: string): number {
   return configParseDuration(raw) ?? 5 * 60_000
@@ -14,11 +24,11 @@ interface PollAppContext {
   log: Logger
 }
 
-/** Checks one app and deploys when the remote SHA changes. */
+/** Skips the latest automatic attempt and current deployed revision across watcher restarts. */
 export async function watcherPollApp(
   ctx: PollAppContext,
   appName: string,
-  lastSeen: Map<string, string>,
+  deps = defaultDeps,
 ): Promise<InternalError | undefined> {
   const { cfg, paths, log } = ctx
   const app = cfg.apps[appName]
@@ -26,20 +36,42 @@ export async function watcherPollApp(
     return
   }
   try {
-    const source = await sourcesProbe(cfg, paths, { app: appName })
+    const source = await deps.probe(cfg, paths, { app: appName })
     if (source instanceof Error) {
       return new InternalError(`probe ${appName}: ${source.message}`, { cause: source })
     }
-    const prev = lastSeen.get(appName) ?? ''
-    if (!source || source.sha === prev) {
+    if (!source) {
       return
     }
-    log.info(`${appName}: new sha ${source.sha.slice(0, 7)} (was ${prev.slice(0, 7) || 'none'})`)
-    const result = await deployRun(ctx, { app: appName, trigger: 'auto' })
-    if (result instanceof Error) {
-      return new InternalError(`deploy ${appName}: ${result.message}`, { cause: result })
+    const release = await deps.acquireLock(paths.locksDir, appName, { blocking: false })
+    if (release instanceof Error) {
+      return release
     }
-    lastSeen.set(appName, result.preparedSha)
+    try {
+      const state = await deps.load(paths.stateDir, appName)
+      if (state instanceof Error) {
+        return state
+      }
+      if (source.sha === state.deployed_sha || source.sha === state.last_auto_attempted_sha) {
+        return
+      }
+      // Record before deploying: crashes and failed preparation must not restart the retry loop.
+      state.last_auto_attempted_sha = source.sha
+      const saveError = await deps.save(paths.stateDir, appName, state)
+      if (saveError) {
+        return saveError
+      }
+    } finally {
+      await release()
+    }
+    log.info(`${appName}: attempting revision ${source.sha.slice(0, 7)}`)
+    const result = await deps.deploy(ctx, { app: appName, trigger: 'auto', ref: source.sha })
+    if (result instanceof Error) {
+      return new InternalError(
+        `deploy ${appName}: ${result.message}; automatic retries paused for ${source.sha.slice(0, 7)}; push a new revision or run "jib deploy ${appName}" to retry`,
+        { cause: result },
+      )
+    }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     return new InternalError(`poll ${appName}: ${message}`, { cause: error })
@@ -52,22 +84,18 @@ export interface PollerDeps {
   log: Logger
 }
 
-/** Runs one polling cycle and returns the updated SHA state or a config-read error. */
-export async function watcherRunPollCycle(
-  deps: PollerDeps,
-  lastSeen: Map<string, string> = new Map(),
-): Promise<Map<string, string> | JibError> {
+/** Runs one polling cycle, returning a config-read error when one occurs. */
+export async function watcherRunPollCycle(deps: PollerDeps): Promise<JibError | undefined> {
   const cfg = await watcherGetConfig(deps)
   if (cfg instanceof Error) {
     return cfg
   }
   for (const name of Object.keys(cfg.apps)) {
-    const error = await watcherPollApp({ cfg, paths: deps.paths, log: deps.log }, name, lastSeen)
+    const error = await watcherPollApp({ cfg, paths: deps.paths, log: deps.log }, name)
     if (error) {
       deps.log.warn(`${name}: poll error: ${error.message}`)
     }
   }
-  return lastSeen
 }
 
 /** Runs polling cycles until aborted, returning a typed config-read error when one occurs. */
@@ -75,7 +103,6 @@ export async function watcherRunPoller(
   deps: PollerDeps,
   abort: AbortSignal,
 ): Promise<JibError | undefined> {
-  const lastSeen = new Map<string, string>()
   while (!abort.aborted) {
     const cfg = await watcherGetConfig(deps)
     if (cfg instanceof Error) {
@@ -84,13 +111,10 @@ export async function watcherRunPoller(
     if (abort.aborted) {
       return
     }
-    const cycle = await watcherRunPollCycle(
-      {
-        ...deps,
-        getConfig: () => cfg,
-      },
-      lastSeen,
-    )
+    const cycle = await watcherRunPollCycle({
+      ...deps,
+      getConfig: () => cfg,
+    })
     if (cycle instanceof Error) {
       return cycle
     }

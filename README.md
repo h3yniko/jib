@@ -30,6 +30,8 @@ Config and managed input files remain authoritative. State files store fingerpri
 
 Config-only edits take effect on the next start, restart, rebuild, or deploy. The watcher continues to deploy on source revisions; it does not automatically start stopped apps after config edits. Source code and Dockerfile changes require rebuild or deploy. DNS, certificates, and Cloudflare-managed tunnel hostnames must be configured separately.
 
+The watcher remembers the latest automatic attempt and skips that revision across polls and watcher restarts. It records the SHA before starting deployment, so failed or interrupted attempts are not automatically retried. A different revision is attempted on the next poll unless it is currently deployed; use `jib deploy <app>` to retry the same revision manually. Only the latest automatic attempt is remembered, so an older revision can be attempted again after another revision has been attempted.
+
 ## Releases
 
 <!-- Preset v9 is intentional: v10 needs a newer writer than semantic-release currently ships. -->
