@@ -1,10 +1,4 @@
-import {
-  CliError,
-  cliCanPrompt,
-  cliCheckLinuxHost,
-  cliCheckRootHost,
-  cliCreateMissingInputError,
-} from '@jib/cli'
+import { CliError, cliCanPrompt, cliCheckLinuxHost, cliCreateMissingInputError } from '@jib/cli'
 import { configLoad } from '@jib/config'
 import { pathsGetPaths } from '@jib/paths'
 import { tuiIntro, tuiLog, tuiNote, tuiOutro } from '@jib/tui'
@@ -15,10 +9,11 @@ import { initUnseenOptionalModules } from '@/flows/init/registry.ts'
 import { notificationsOfferSetup } from '@/modules/notifications/setup.ts'
 import { hasBootstrapState } from '../migrations/service.ts'
 import { cmdCreateHandler } from './handler.ts'
+import { cmdRunMigrations } from './migrate.ts'
 
 const cliInitCommand = {
   command: 'init',
-  describe: 'Configure optional modules and notifications',
+  describe: 'Initialize the server and configure optional modules',
   builder: {
     check: {
       type: 'boolean',
@@ -30,22 +25,22 @@ const cliInitCommand = {
 
 /** Runs optional module setup and displays its outcome. */
 async function initRunCommand(args: ArgumentsCamelCase<{ check?: boolean }>) {
-  const linuxError = cliCheckLinuxHost('init')
-  if (linuxError) {
-    return linuxError
-  }
-  if (!args.check) {
-    const rootError = cliCheckRootHost('init')
-    if (rootError) {
-      return rootError
-    }
-  }
-
   const paths = pathsGetPaths()
-  if (!hasBootstrapState(paths)) {
-    return new CliError('migrate_required', 'jib is not bootstrapped yet', {
-      hint: 'run `sudo jib migrate` first',
-    })
+  if (args.check) {
+    const linuxError = cliCheckLinuxHost('init')
+    if (linuxError) {
+      return linuxError
+    }
+    if (!hasBootstrapState(paths)) {
+      return new CliError('migrate_required', 'jib is not bootstrapped yet', {
+        hint: 'run `jib init` first',
+      })
+    }
+  } else {
+    const result = await cmdRunMigrations('init')
+    if (result instanceof Error) {
+      return result
+    }
   }
   tuiIntro('jib init')
 
@@ -70,7 +65,7 @@ async function initRunCommand(args: ArgumentsCamelCase<{ check?: boolean }>) {
       tuiOutro('nothing to do')
     } else {
       tuiNote(`Pending optional modules: ${pending.join(', ')}`, 'Optional modules')
-      tuiOutro('run `sudo jib init` to configure them')
+      tuiOutro('run `jib init` to configure them')
     }
     return
   }

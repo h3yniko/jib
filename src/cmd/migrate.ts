@@ -9,16 +9,16 @@ import { cmdCreateHandler } from './handler.ts'
 const cliMigrateCommand = {
   command: 'migrate',
   describe: 'Run automatic server migrations',
-  handler: cmdCreateHandler(migrateRunCommand),
+  handler: cmdCreateHandler(() => cmdRunMigrations('migrate')),
 } satisfies CommandModule
 
 /** Runs pending migrations and returns the migration summary or typed error. */
-async function migrateRunCommand() {
-  const linuxError = cliCheckLinuxHost('migrate')
+export async function cmdRunMigrations(command: 'init' | 'migrate') {
+  const linuxError = cliCheckLinuxHost(command)
   if (linuxError) {
     return linuxError
   }
-  const rootError = cliCheckRootHost('migrate')
+  const rootError = cliCheckRootHost(command)
   if (rootError) {
     return rootError
   }
