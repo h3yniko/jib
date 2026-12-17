@@ -1,4 +1,6 @@
-import { chmod, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { constants } from 'node:fs'
+import { chmod, mkdir, open, rename, rm, stat, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { InternalError, NotFoundError } from '@jib/errors'
 
@@ -16,7 +18,7 @@ export interface MaskedSecretEntry {
 }
 
 const FILE_MODE = 0o640
-const DIR_MODE = 0o750
+const DIR_MODE = 0o2770
 
 /** Splits an env file into mutable lines plus a key-to-line index. */
 function parseEnv(content: string): { lines: string[]; entries: Map<string, number> } {
@@ -40,26 +42,48 @@ function isMissingError(error: unknown): boolean {
   return error instanceof Error && 'code' in error && error.code === 'ENOENT'
 }
 
+function secretFileError(action: string, path: string, cause: unknown): InternalError {
+  const code = cause instanceof Error && 'code' in cause ? cause.code : undefined
+  const hint =
+    code === 'EACCES' || code === 'EPERM'
+      ? ': permission denied. Check jib group membership and run sudo jib migrate for pending permission repairs.'
+      : ''
+  return new InternalError(`${action} secrets ${path}${hint}`, { cause })
+}
+
 /** Reads an env file when present and returns a typed error for other read failures. */
 async function readEnvIfPresent(path: string): Promise<string | InternalError | undefined> {
   try {
-    return await readFile(path, 'utf8')
+    const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW)
+    try {
+      return await file.readFile('utf8')
+    } finally {
+      await file.close()
+    }
   } catch (error) {
     if (isMissingError(error)) {
       return undefined
     }
-    return new InternalError(`reading secrets ${path}`, { cause: error })
+    return secretFileError('reading', path, error)
   }
 }
 
-/** Writes one managed secrets file and reapplies the expected mode. */
+// Replace the file so group members can update a root-owned, group-readable .env.
 async function writeSecure(path: string, content: string): Promise<undefined | InternalError> {
+  const tmp = `${path}.${randomUUID()}.tmp`
   try {
-    await writeFile(path, content, { mode: FILE_MODE })
-    await chmod(path, FILE_MODE)
+    const file = await open(tmp, 'wx', FILE_MODE)
+    try {
+      await file.writeFile(content)
+      await file.chmod(FILE_MODE)
+    } finally {
+      await file.close()
+    }
+    await rename(tmp, path)
     return
   } catch (error) {
-    return new InternalError(`writing secrets ${path}`, { cause: error })
+    await unlink(tmp).catch(() => undefined)
+    return secretFileError('writing', path, error)
   }
 }
 
@@ -76,7 +100,7 @@ export async function secretsCheckApp(
     if (isMissingError(error)) {
       return { app, exists: false, path }
     }
-    return new InternalError(`checking secrets ${path}`, { cause: error })
+    return secretFileError('checking', path, error)
   }
 }
 
@@ -112,10 +136,13 @@ export async function secretsUpsert(
 ): Promise<undefined | InternalError> {
   const appDir = join(secretsDir, app)
   try {
-    await mkdir(appDir, { recursive: true, mode: DIR_MODE })
-    await chmod(appDir, DIR_MODE)
+    const created = await mkdir(appDir, { recursive: true, mode: DIR_MODE })
+    if (created) {
+      // Restore group write after umask without changing another user's directory.
+      await chmod(appDir, DIR_MODE)
+    }
   } catch (error) {
-    return new InternalError(`writing secrets ${appDir}`, { cause: error })
+    return secretFileError('writing', appDir, error)
   }
   const path = join(appDir, '.env')
   const existing = await readEnvIfPresent(path)
@@ -173,6 +200,6 @@ export async function secretsRemoveApp(
     await rm(path, { recursive: true, force: true })
     return
   } catch (error) {
-    return new InternalError(`removing secrets ${path}`, { cause: error })
+    return secretFileError('removing', path, error)
   }
 }
