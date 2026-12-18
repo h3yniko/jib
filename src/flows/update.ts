@@ -4,7 +4,7 @@ import { pathsGetPaths, pathsPathExistsResult } from '@jib/paths'
 import { tuiPromptConfirmResult } from '@jib/tui'
 import { consola } from 'consola'
 import { cloudflaredCheckUpdate, cloudflaredUpgrade } from '@/modules/cloudflared/upgrade.ts'
-import { packagesCheck, packagesInstall } from '@/modules/update/packages.ts'
+import { packagesCheck, packagesInstall, packagesRefresh } from '@/modules/update/packages.ts'
 import pkg from '../../package.json' with { type: 'json' }
 
 async function checkJib() {
@@ -27,6 +27,7 @@ const defaults = {
   managed: pathsPathExistsResult,
   checkJib,
   packagesCheck,
+  packagesRefresh,
   packagesInstall,
   cloudflaredCheckUpdate,
   cloudflaredUpgrade,
@@ -70,11 +71,15 @@ export async function updateMaintenance(
       }
     }
 
-    const apt = await deps.packagesCheck()
+    const refresh = !options.check && options.prompt
+    const refreshError = refresh ? await deps.packagesRefresh() : undefined
+    const apt = refreshError ?? (await deps.packagesCheck())
     if (apt instanceof Error) {
       errors.push(apt)
     } else {
-      consola.info('Using cached apt indexes. Run apt-get update to refresh them.')
+      if (!refresh) {
+        consola.info('Using cached apt indexes. Run apt-get update to refresh them.')
+      }
       if (!apt.updates.length) {
         consola.info('No pending nginx, Docker Engine or Compose package updates in apt.')
       }

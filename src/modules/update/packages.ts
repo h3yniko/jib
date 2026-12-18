@@ -43,6 +43,14 @@ export function packagesParseUpdates(list: string) {
   return { updates, security: [...security] }
 }
 
+export async function packagesRefresh() {
+  // Treat partial mirror failures as failures too. APT otherwise reuses stale indexes.
+  const result = await $({ stdio: 'inherit' })`apt-get update --error-on=any`
+  if (result.exitCode !== 0) {
+    return new InternalError('Could not refresh apt indexes. Skipping package upgrades.')
+  }
+}
+
 export async function packagesCheck() {
   const result = await $`LC_ALL=C apt list --upgradable`
   if (result.exitCode !== 0) {

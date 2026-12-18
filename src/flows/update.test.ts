@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { InternalError } from '@jib/errors'
 import { cloudflaredUpgrade } from '@/modules/cloudflared/upgrade.ts'
 import { packagesParseUpdates } from '@/modules/update/packages.ts'
 import { updateMaintenance } from './update.ts'
@@ -32,7 +33,14 @@ void test(
         calls.push('npm')
         return undefined
       },
-      packagesCheck: async () => packagesParseUpdates(list),
+      packagesRefresh: async () => {
+        calls.push('refresh')
+        return undefined
+      },
+      packagesCheck: async () => {
+        calls.push('list')
+        return packagesParseUpdates(list)
+      },
       cloudflaredCheckUpdate: async () => ({ current: '2026.3.0', candidate: '2026.10.2' }),
       confirm: async ({ initialValue }) => {
         assert.equal(initialValue, false)
@@ -44,9 +52,19 @@ void test(
     }
     assert.equal(await updateMaintenance({ check: true, prompt: true }, deps), undefined)
     assert.equal(await updateMaintenance({ check: false, prompt: false }, deps), undefined)
-    assert.deepEqual(calls, ['npm'])
+    assert.deepEqual(calls, ['npm', 'list', 'list'])
+    calls.length = 0
     assert.equal(await updateMaintenance({ check: false, prompt: true }, deps), undefined)
-    assert.equal(calls.length, 5)
+    assert.deepEqual(calls, ['refresh', 'list', 'confirm', 'confirm', 'confirm', 'confirm'])
+
+    // A failed refresh must leave the independent tunnel offer available.
+    calls.length = 0
+    deps.packagesRefresh = async () => {
+      calls.push('refresh')
+      return new InternalError('apt unavailable')
+    }
+    assert.equal(await updateMaintenance({ check: false, prompt: true }, deps), undefined)
+    assert.deepEqual(calls, ['refresh', 'confirm'])
   },
 )
 
