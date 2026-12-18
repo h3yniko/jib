@@ -2,12 +2,10 @@ import { rm } from 'node:fs/promises'
 import { type App, configLoad, configWrite } from '@jib/config'
 import type { ComposeInspection } from '@jib/docker'
 import { CancelledError, InternalError, type JibError, errorsToJibError } from '@jib/errors'
-import { ingressClaim, ingressCreateOperator } from '@jib/ingress'
 import { type Logger, loggingCreateLogger } from '@jib/logging'
 import { pathsManagedComposePath } from '@jib/paths'
 import { secretsRemove, secretsUpsert } from '@jib/secrets'
 import { sourcesCloneForInspection, sourcesRemoveCheckout } from '@jib/sources'
-import { tuiSpinner } from '@jib/tui'
 import { type Step, txRunSteps } from '@jib/tx'
 import { addPrepareDockerHubWorkdir } from './dockerhub.ts'
 import { addInspectCompose } from './inspect.ts'
@@ -54,7 +52,6 @@ export async function addRun(
       confirmPlanStep,
       writeConfigStep,
       writeSecretsStep,
-      claimIngressStep,
     ],
     {
       signal: ctx.signal ?? { cancelled: false },
@@ -243,32 +240,6 @@ const writeSecretsStep: Step<AddRunContext, string[], JibError> = {
   },
   async down(ctx, keys) {
     await cleanupWrittenSecrets(ctx, keys)
-    return undefined
-  },
-}
-
-/** Claims ingress after config and secret writes have completed. */
-const claimIngressStep: Step<AddRunContext, undefined, JibError> = {
-  name: 'ingress',
-  async up(ctx) {
-    try {
-      const progress = tuiSpinner()
-      progress.start(`claiming ingress for ${ctx.params.appName}`)
-      const error = await ingressClaim(
-        ingressCreateOperator(ctx.params.paths),
-        ctx.params.appName,
-        ctx.finalApp,
-        (update) => progress.message(update.message),
-      )
-      if (error instanceof Error) {
-        progress.stop('ingress failed')
-        return errorsToJibError(error)
-      }
-      progress.stop('ingress ready')
-    } catch (error) {
-      return errorsToJibError(error)
-    }
-    ctx.observer.onStateChange?.('routes_claimed')
     return undefined
   },
 }

@@ -4,7 +4,7 @@ import type { Paths } from '@jib/paths'
 import { pathsIsExternalRepoURL, pathsPathExistsResult } from '@jib/paths'
 import { sourcesGitConfigureSshKey } from '../../git.ts'
 import type { DriverSourceStatus, ResolvedDriverSource, SourceDriver } from '../../types.ts'
-import { githubAuthApply, githubAuthPemPath, githubAuthRefresh } from './auth.ts'
+import { githubAuthPemPath, githubAuthRefresh } from './auth.ts'
 import { githubDeployKeyPaths } from './keygen.ts'
 import { githubRemoteHttpsCloneUrl, githubRemoteSshCloneUrl } from './remote-url.ts'
 import { githubSetup } from './setup.ts'
@@ -39,19 +39,11 @@ export async function githubResolveSource(
   if (auth instanceof Error) {
     return auth
   }
-  const env = auth?.sshKeyPath ? sourcesGitConfigureSshKey(auth.sshKeyPath) : {}
-  const url =
-    auth?.token && !external
-      ? githubRemoteHttpsCloneUrl(app.repo, auth.token)
-      : githubCloneUrl(app, cfg)
-
-  return {
-    applyAuth: external
-      ? async () => undefined
-      : async (workdir: string) => (auth ? githubAuthApply(auth, workdir, app.repo) : undefined),
-    env,
-    url,
+  const url = githubCloneUrl(app, cfg)
+  if (auth?.token) {
+    return { url, env: { httpsAuth: { url, username: 'x-access-token', token: auth.token } } }
   }
+  return { url, env: auth?.sshKeyPath ? sourcesGitConfigureSshKey(auth.sshKeyPath) : {} }
 }
 
 function supportsGitHubRepo(repo: string): boolean {

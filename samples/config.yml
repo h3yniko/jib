@@ -47,14 +47,13 @@ apps:
       - host: secret.example.com
         port: 6000
 
-  # App with pre-deploy migration hook
+  # App with a Compose migration dependency
   hookapp:
     repo: org/hookapp
     branch: main
     compose: docker-compose.yml
     strategy: restart
-    pre_deploy:
-      - service: migrations
+    services: [app]
     health:
       - path: /
         port: 7000

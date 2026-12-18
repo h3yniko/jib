@@ -1,4 +1,6 @@
 import { InternalError } from '@jib/errors'
+import { ingressWithLock } from '@jib/ingress'
+import { pathsGetPaths } from '@jib/paths'
 import { $ } from '@/libs/shell'
 
 const checks = {
@@ -68,8 +70,15 @@ export async function packagesInstall({ name, current, candidate }: PackageUpdat
   if ((await installedVersion(name)) !== current) {
     return new InternalError(`${name} changed during the update. Run jib update --check again.`)
   }
-  if (name === 'nginx' && (await $`nginx -t`).exitCode !== 0) {
-    return new InternalError('nginx configuration failed validation before upgrade')
+  if (name === 'nginx') {
+    const error = await ingressWithLock(pathsGetPaths(), async () => {
+      if ((await $`nginx -t`).exitCode !== 0) {
+        return new InternalError('nginx configuration failed validation before upgrade')
+      }
+    })
+    if (error) {
+      return error
+    }
   }
   // Keep apt's dependency review and refuse removals.
   const result = await $({
@@ -81,9 +90,12 @@ export async function packagesInstall({ name, current, candidate }: PackageUpdat
   if ((await installedVersion(name)) !== candidate) {
     return new InternalError(`${name} did not reach ${candidate}`)
   }
-  for (const command of checks[name]) {
-    if ((await $`${command}`).exitCode !== 0) {
-      return new InternalError(`After updating ${name}, ${command.join(' ')} failed`)
+  const verify = async () => {
+    for (const command of checks[name]) {
+      if ((await $`${command}`).exitCode !== 0) {
+        return new InternalError(`After updating ${name}, ${command.join(' ')} failed`)
+      }
     }
   }
+  return name === 'nginx' ? ingressWithLock(pathsGetPaths(), verify) : verify()
 }

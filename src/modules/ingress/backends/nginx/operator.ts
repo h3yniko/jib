@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { InternalError, type JibError, errorsToJibError } from '@jib/errors'
 import { type ExecFn, ingressGetExec } from '../../exec.ts'
 import type { IngressClaim, IngressOperator } from '../../types.ts'
+import { ingressReloadNginx } from './config.ts'
 import {
   ingressNginxAppConfDir,
   ingressNginxConfFilename,
@@ -13,7 +14,6 @@ import {
 export type IngressCertExistsFn = (host: string) => Promise<boolean | JibError>
 
 const LETSENCRYPT_LIVE = '/etc/letsencrypt/live'
-const NGINX_BIN = '/usr/sbin/nginx'
 
 /** Checks whether a Let's Encrypt certificate exists for one hostname. */
 const defaultCertExists: IngressCertExistsFn = async (host) => {
@@ -72,7 +72,7 @@ export function ingressCreateNginxOperator(deps: IngressNginxDeps): IngressOpera
           await writeFile(join(dir, filename), body, { mode: 0o644 })
         }
         onProgress?.({ app: claim.app, message: 'running nginx -t + reload' })
-        const reloadError = await reloadNginx(exec)
+        const reloadError = await ingressReloadNginx(exec)
         if (reloadError) {
           return await restoreAfterFailure(staged, reloadError)
         }
@@ -91,7 +91,7 @@ export function ingressCreateNginxOperator(deps: IngressNginxDeps): IngressOpera
       }
       try {
         onProgress?.({ app, message: `removing configs for ${app}` })
-        const reloadError = await reloadNginx(exec)
+        const reloadError = await ingressReloadNginx(exec)
         if (reloadError) {
           return await restoreAfterFailure(staged, reloadError)
         }
@@ -200,19 +200,6 @@ async function discardStagedAppDir(staged: StagedAppDir): Promise<InternalError 
     const message = error instanceof Error ? error.message : String(error)
     return new InternalError(`discard nginx config backup: ${message}`, { cause: error })
   }
-}
-
-/** Validates then reloads nginx through the configured command runner. */
-async function reloadNginx(exec: ExecFn): Promise<InternalError | undefined> {
-  const test = await exec(['sudo', NGINX_BIN, '-t'])
-  if (!test.ok) {
-    return new InternalError(`nginx -t failed: ${test.stderr.trim()}`)
-  }
-  const reload = await exec(['sudo', 'systemctl', 'reload', 'nginx'])
-  if (!reload.ok) {
-    return new InternalError(`systemctl reload nginx failed: ${reload.stderr.trim()}`)
-  }
-  return undefined
 }
 
 /** Checks whether an operating-system error represents a missing filesystem path. */

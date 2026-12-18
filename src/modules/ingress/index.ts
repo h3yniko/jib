@@ -6,7 +6,9 @@ export const manifest = {
 
 export { ingressGetExec } from './exec.ts'
 export { ingressCreateOperator, ingressDefaultBackend } from './backends/index.ts'
-export { ingressBuildClaim, ingressClaim, ingressRelease } from './service.ts'
+export { ingressBuildClaim, ingressApplyApp, ingressRelease } from './service.ts'
+export { ingressApplyNginxConfig } from './backends/nginx/config.ts'
+export { ingressWithLock } from './lock.ts'
 export { ingressInstall } from './install.ts'
 export { ingressUninstall } from './uninstall.ts'
 export type { IngressBackend } from './backends/types.ts'

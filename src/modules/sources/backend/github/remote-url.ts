@@ -1,4 +1,6 @@
+import { join } from 'node:path'
 import { InternalError } from '@jib/errors'
+import { pathsPathExistsResult } from '@jib/paths'
 import { $ } from '@/libs/shell'
 
 /** Canonical SSH clone URL for `owner/repo`. */
@@ -6,34 +8,36 @@ export function githubRemoteSshCloneUrl(repo: string): string {
   return `git@github.com:${repo}.git`
 }
 
-/** Builds an HTTPS clone URL and embeds an installation token when provided. */
-export function githubRemoteHttpsCloneUrl(repo: string, token?: string): string {
-  if (!token) {
-    return `https://github.com/${repo}.git`
-  }
-  return `https://x-access-token:${encodeURIComponent(token)}@github.com/${repo}.git`
+/** Credentials must never be part of a clone URL or stored origin. */
+export function githubRemoteHttpsCloneUrl(repo: string): string {
+  return `https://github.com/${repo}.git`
 }
 
-/** Rewrites a checkout's origin URL to use a GitHub installation token. */
-export async function githubRemoteSetToken(
-  repoDir: string,
-  repo: string,
-  token: string,
-): Promise<InternalError | undefined> {
-  const url = githubRemoteHttpsCloneUrl(repo, token)
-  try {
-    const result = await $`git -C ${repoDir} remote set-url origin ${url}`
-    if (result.exitCode !== 0) {
-      return new InternalError(
-        `git remote set-url: ${
-          result.stderr.trim() ||
-          result.stdout.trim() ||
-          `command exited with code ${result.exitCode ?? 1}`
-        }`,
-      )
-    }
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
-    return new InternalError(`git remote set-url: ${message}`, { cause: error })
+/** On resolution failure, scrub only the old Jib-generated origin for this exact repo. */
+export async function githubCleanLegacyOrigin(dir: string, repo: string) {
+  const exists = await pathsPathExistsResult(join(dir, '.git', 'config'))
+  if (exists instanceof Error) {
+    return exists
   }
+  if (!exists) {
+    return
+  }
+  const clean = githubRemoteHttpsCloneUrl(repo)
+  const legacy =
+    '^https://x-access-token:[^@]+@github[.]com/' + repo.replaceAll('.', '[.]') + '[.]git$'
+  const check =
+    await $`git -C ${dir} config --local --name-only --get-regexp ^remote[.]origin[.]url$ ${legacy}`
+  if (check.exitCode === 1) {
+    return
+  }
+  if (check.exitCode === 0) {
+    const result =
+      await $`git -C ${dir} config --local --replace-all remote.origin.url ${clean} ${legacy}`
+    if (result.exitCode === 0) {
+      return
+    }
+  }
+  return new InternalError(
+    `Cannot verify legacy GitHub credentials in ${dir}. Check the origin URL and repository permissions.`,
+  )
 }

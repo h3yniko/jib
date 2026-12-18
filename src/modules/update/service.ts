@@ -19,6 +19,8 @@ interface UpdateRunDeps {
   canPrompt?: boolean
   systemInstall?: boolean
   runCommand?: UpdateCommandRunner
+  postInstall?: boolean
+  readWatcher?: typeof readWatcher
 }
 
 /** Runs a subprocess with inherited stdio and returns its exit code. */
@@ -49,7 +51,7 @@ async function installedVersion(prefix: string, bin: string): Promise<string | I
   return manifest.version
 }
 
-/** Installs the npm package and performs Linux post-update maintenance. */
+/** Start post-install work only in the new CLI so one version owns the whole sequence. */
 async function updateInstallPackage(deps: UpdateRunDeps): Promise<undefined | InternalError> {
   const {
     entrypoint = process.argv[1],
@@ -72,11 +74,20 @@ async function updateInstallPackage(deps: UpdateRunDeps): Promise<undefined | In
     return before
   }
   const systemInstall = deps.systemInstall ?? cliIsSystemPath(executable)
+  const canPrompt = deps.canPrompt ?? cliCanPrompt()
+  if (deps.postInstall) {
+    if (uid !== 0 || !systemInstall || platform !== 'linux') {
+      return new InternalError(
+        'Post-install maintenance requires the root-owned Linux system installation.',
+      )
+    }
+    return finishUpdate(deps, bin, executable, canPrompt)
+  }
   if (uid === 0 && !systemInstall) {
     return new InternalError('Run jib update as the owner of this user installation, without sudo.')
   }
   if (uid !== 0 && systemInstall) {
-    if (!(deps.canPrompt ?? cliCanPrompt())) {
+    if (!canPrompt) {
       return new InternalError(`System installation. Run sudo ${bin} update`)
     }
     return updateRunChecked(run, ['sudo', executable, 'update'], 'jib update')
@@ -105,28 +116,62 @@ async function updateInstallPackage(deps: UpdateRunDeps): Promise<undefined | In
     return undefined
   }
 
-  const migrateError = await updateRunChecked(run, [bin, 'migrate'], 'migrate')
+  return updateRunChecked(
+    run,
+    [bin, 'update', '--post-install', ...(canPrompt ? [] : ['--interactive=never'])],
+    'post-install maintenance',
+  )
+}
+
+async function readWatcher() {
+  const result = await $`systemctl show ${WATCHER_SERVICE} --property=ActiveState,ExecStart`
+  if (result.exitCode !== 0) {
+    return new InternalError(`Cannot inspect ${WATCHER_SERVICE}: ${result.stderr.trim()}`)
+  }
+  return result.stdout
+}
+
+async function finishUpdate(
+  deps: UpdateRunDeps,
+  bin: string,
+  executable: string,
+  canPrompt: boolean,
+) {
+  const { runCommand: run = updateRunCommand, readWatcher: inspect = readWatcher } = deps
+  const migrateError = await updateRunChecked(
+    run,
+    [bin, 'migrate', ...(canPrompt ? [] : ['--interactive=never'])],
+    'migrate',
+  )
   if (migrateError) {
     return migrateError
   }
-
-  const watcherActive = await run([
-    'sh',
-    '-c',
-    `command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet ${WATCHER_SERVICE}`,
-  ])
-  if (watcherActive === 0) {
+  const watcher = await inspect()
+  if (watcher instanceof Error) {
+    return watcher
+  }
+  const active = /^ActiveState=(\S+)/m.exec(watcher)?.[1]
+  if (!active) {
+    return new InternalError(`Cannot determine whether ${WATCHER_SERVICE} is active.`)
+  }
+  if (active === 'active') {
+    // Inspect systemd's effective command, including overrides. Never rewrite a custom unit.
+    const path = /^ExecStart=\{\s*path=([^;]+);/m.exec(watcher)?.[1]?.trim()
+    if (!path || (await realpath(path).catch(() => undefined)) !== executable) {
+      return new InternalError(
+        `Skipped restart of ${WATCHER_SERVICE}. ExecStart uses ${path ?? 'an unrecognized command'}, expected ${bin}. Review systemctl cat ${WATCHER_SERVICE}, correct ExecStart, run systemctl daemon-reload and retry jib update.`,
+      )
+    }
     const restartError = await updateRunChecked(
       run,
-      ['systemctl', 'restart', WATCHER_SERVICE],
+      ['systemctl', 'try-restart', WATCHER_SERVICE],
       'watcher restart',
     )
     if (restartError) {
       return restartError
     }
   }
-
-  return await updateRunChecked(
+  return updateRunChecked(
     run,
     [bin, 'init', '--check', '--interactive=never'],
     'optional module check',

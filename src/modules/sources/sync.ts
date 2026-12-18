@@ -57,11 +57,6 @@ export async function sourcesSyncRemoteCheckout(
     )
   }
 
-  const authError = await source.applyAuth(source.workdir)
-  if (authError instanceof Error) {
-    return authError
-  }
-
   const fetchError = await git.sourcesGitFetch(source.workdir, source.ref, source.env)
   if (fetchError instanceof Error) {
     return fetchError

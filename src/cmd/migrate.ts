@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs'
 import { cliCheckLinuxHost, cliCheckRootHost } from '@jib/cli'
+import { configLoad } from '@jib/config'
 import { pathsGetPaths } from '@jib/paths'
 import { tuiIntro, tuiNote, tuiOutro } from '@jib/tui'
 import type { CommandModule } from 'yargs'
@@ -30,6 +31,13 @@ export async function cmdRunMigrations(command: 'init' | 'migrate') {
   const result = await runPendingMigrations(paths)
   if (result instanceof Error) {
     return result
+  }
+  // Older updaters restart the watcher as soon as this command succeeds.
+  if (command === 'migrate') {
+    const cfg = await configLoad(paths.configFile)
+    if (cfg instanceof Error) {
+      return cfg
+    }
   }
   tuiOutro(
     result.appliedMigrations.length > 0

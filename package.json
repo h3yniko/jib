@@ -24,6 +24,7 @@
   },
   "scripts": {
     "build": "tsup --entry.jib src/main.ts --format esm --platform node --target node22 --external better-sqlite3 --clean --no-splitting && chmod +x dist/jib.js",
+    "test": "node --import tsx --test 'src/**/*.test.ts'",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint . && npm run fmt:check",
     "fmt": "oxfmt --write .",

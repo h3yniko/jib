@@ -33,13 +33,11 @@ export interface ResolvedSource {
   ref: string
   url: string
   workdir: string
-  applyAuth: (workdir: string) => Promise<JibError | undefined>
 }
 
 export interface ResolvedDriverSource {
   env: GitEnv
   url: string
-  applyAuth: (workdir: string) => Promise<JibError | undefined>
 }
 
 export interface SourceSetupOption {

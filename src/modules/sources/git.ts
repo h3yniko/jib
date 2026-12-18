@@ -9,6 +9,7 @@ interface ShellOutput {
 
 export interface GitEnv {
   GIT_SSH_COMMAND?: string
+  httpsAuth?: { url: string; username: string; token: string }
 }
 
 /** Distinguishes zx process output from a Jib error; zx output also extends Error. */
@@ -40,11 +41,50 @@ async function run(
   env: GitEnv = {},
   dir?: string,
 ): Promise<ShellOutput | InternalError> {
-  const mergedEnv = { ...process.env, ...env } as Record<string, string>
+  const { httpsAuth, ...overrides } = env
+  const mergedEnv = { ...process.env, ...overrides } as Record<string, string>
   const command = dir ? ['git', '-C', dir, ...args] : ['git', ...args]
+  let encoded = ''
+  if (httpsAuth) {
+    const { url, username, token } = httpsAuth
+    encoded = Buffer.from(`${username}:${token}`).toString('base64')
+    // Process-only Git config. Reset inherited headers/helpers, restrict credentials
+    // to this repository and never forward the header across redirects.
+    const scope = `http.${url}`
+    Object.assign(mergedEnv, {
+      GIT_CONFIG_COUNT: '4',
+      GIT_CONFIG_KEY_0: `${scope}.extraHeader`,
+      GIT_CONFIG_VALUE_0: '',
+      GIT_CONFIG_KEY_1: `${scope}.extraHeader`,
+      GIT_CONFIG_VALUE_1: `Authorization: Basic ${encoded}`,
+      GIT_CONFIG_KEY_2: `${scope}.followRedirects`,
+      GIT_CONFIG_VALUE_2: 'false',
+      GIT_CONFIG_KEY_3: 'credential.helper',
+      GIT_CONFIG_VALUE_3: '',
+      GIT_TERMINAL_PROMPT: '0',
+    })
+    for (const name of Object.keys(mergedEnv)) {
+      if (name.startsWith('GIT_TRACE') || name === 'GIT_CURL_VERBOSE') {
+        delete mergedEnv[name]
+      }
+    }
+  }
   try {
-    return await $({ env: mergedEnv, quiet: true })`${command}`
+    const result = await $({ env: mergedEnv, quiet: true })`${command}`
+    if (httpsAuth) {
+      const redact = (text: string) =>
+        text.replaceAll(encoded, '[redacted]').replaceAll(httpsAuth.token, '[redacted]')
+      return {
+        exitCode: result.exitCode,
+        stdout: redact(result.stdout),
+        stderr: redact(result.stderr),
+      }
+    }
+    return result
   } catch (error) {
+    if (httpsAuth) {
+      return new InternalError(`git ${args[0] ?? 'command'}: cannot run authenticated Git command`)
+    }
     const message = error instanceof Error ? error.message : String(error)
     return new InternalError(`git ${args[0] ?? 'command'}: ${message}`, { cause: error })
   }

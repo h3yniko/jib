@@ -1,6 +1,6 @@
 import type { Config } from '@jib/config'
 import { dockerComposeFor } from '@jib/docker'
-import { InternalError, type JibError, NotFoundError, errorsToJibError } from '@jib/errors'
+import { type JibError, NotFoundError, errorsToJibError } from '@jib/errors'
 import { type Paths, pathsRepoPath } from '@jib/paths'
 import { stateAcquireLock, stateRecordFailure } from '@jib/state'
 import { reconcileApp } from '@/flows/reconcile/app.ts'
@@ -11,23 +11,12 @@ import type { DeployCmd, DeployDeps, DeployResult, DeployProgress } from './type
 export { MIN_DISK_BYTES } from './types.ts'
 export type { DeployCmd, DeployDeps, DeployResult, DeployProgress } from './types.ts'
 
-/** Runs the full deploy flow for one prepared app workdir and records deploy state updates. */
+/** Caller holds the app lock from source preparation through failure recording. */
 export async function deployApp(
   deps: DeployDeps,
   cmd: DeployCmd,
   emit: DeployProgress,
 ): Promise<JibError | DeployResult> {
-  const appCfg = deps.config.apps[cmd.app]
-  if (!appCfg) {
-    return new NotFoundError(`app "${cmd.app}" not found in config`)
-  }
-
-  emit('lock', `acquiring lock for ${cmd.app}`)
-  const release = await stateAcquireLock(deps.paths.locksDir, cmd.app, { blocking: false })
-  if (release instanceof Error) {
-    return new InternalError(`acquire lock for ${cmd.app}: ${release.message}`, { cause: release })
-  }
-
   const result = await deployRunFlow(deps, cmd, emit)
   if (result instanceof Error) {
     deps.log.error(`deploy ${cmd.app} failed: ${result.message}`)
@@ -37,18 +26,6 @@ export async function deployApp(
     }
   }
 
-  try {
-    await release()
-  } catch (error) {
-    const cause = errorsToJibError(error)
-    const releaseError = new InternalError(`release lock for ${cmd.app}: ${cause.message}`, {
-      cause,
-    })
-    if (!(result instanceof Error)) {
-      return releaseError
-    }
-    deps.log.error(`deploy ${cmd.app} lock release failed: ${releaseError.message}`)
-  }
   return result
 }
 
@@ -69,16 +46,11 @@ export function deployStopApp(ctx: AppContext, app: string): Promise<JibError | 
   return withAppCompose(ctx, app, 'stop')
 }
 
-/** Builds from the local checkout, then recreates containers without syncing source. */
-export function deployRebuildApp(ctx: AppContext, app: string): Promise<JibError | undefined> {
-  return withAppCompose(ctx, app, 'rebuild')
-}
-
 /** Owns Compose preparation and keeps the app lock held until the operation completes. */
 async function withAppCompose(
   ctx: AppContext,
   app: string,
-  operation: 'start' | 'stop' | 'rebuild',
+  operation: 'start' | 'stop',
 ): Promise<JibError | undefined> {
   const appCfg = ctx.cfg.apps[app]
   if (!appCfg) {
@@ -91,8 +63,8 @@ async function withAppCompose(
     }
     try {
       const workdir = pathsRepoPath(ctx.paths, app, appCfg.repo)
-      if (operation !== 'stop') {
-        return await reconcileApp(ctx, { app, workdir, rebuild: operation === 'rebuild' })
+      if (operation === 'start') {
+        return await reconcileApp(ctx, { app, workdir, rebuild: false })
       }
       const overrideError = await deploySyncOverride(ctx.paths, app, appCfg, workdir)
       if (overrideError) {

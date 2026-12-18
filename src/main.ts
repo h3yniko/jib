@@ -12,7 +12,6 @@ import { hideBin } from 'yargs/helpers'
 import pkg from '../package.json' with { type: 'json' }
 import addCommand from './cmd/add.ts'
 import cloudflaredCommands from './cmd/cloudflared.ts'
-import deployCommand from './cmd/deploy.ts'
 import envCommands from './cmd/env.ts'
 import execCommand from './cmd/exec.ts'
 import { cmdExitError } from './cmd/handler.ts'
@@ -22,6 +21,7 @@ import lifecycleCommands from './cmd/lifecycle.ts'
 import logsCommand from './cmd/logs.ts'
 import migrateCommand from './cmd/migrate.ts'
 import notificationsCommand from './cmd/notifications.ts'
+import pullCommand from './cmd/pull.ts'
 import removeCommand from './cmd/remove.ts'
 import runCommand from './cmd/run.ts'
 import sourcesCommands from './cmd/sources.ts'
@@ -36,7 +36,7 @@ const cliCommands = [
   ...ingressCommands,
   addCommand,
   removeCommand,
-  deployCommand,
+  pullCommand,
   ...lifecycleCommands,
   execCommand,
   runCommand,

@@ -19,6 +19,11 @@ export interface UpOptions {
   quiet?: boolean
 }
 
+interface DownOptions {
+  quiet?: boolean
+  removeOrphans?: boolean
+}
+
 export interface DockerCompose {
   cfg: ComposeConfig
   projectName(): string
@@ -28,7 +33,7 @@ export interface DockerCompose {
     opts?: { quiet?: boolean },
   ): Promise<InternalError | undefined>
   up(opts?: UpOptions): Promise<InternalError | undefined>
-  down(removeVolumes?: boolean, opts?: { quiet?: boolean }): Promise<InternalError | undefined>
+  down(removeVolumes?: boolean, opts?: DownOptions): Promise<InternalError | undefined>
   exec(service: string, cmd: string[]): Promise<InternalError | undefined>
   run(service: string, cmd: string[]): Promise<InternalError | undefined>
   logs(
@@ -48,12 +53,12 @@ export function dockerProjectName(app: string): string {
 export function dockerCreateCompose(cfg: ComposeConfig): DockerCompose {
   const runner = cfg.exec ?? dockerRealExec
 
-  function baseArgs(): string[] {
+  function baseArgs(includeOverride = true): string[] {
     const args = ['compose', '-p', dockerProjectName(cfg.app)]
     for (const file of cfg.files) {
       args.push('-f', file)
     }
-    if (cfg.override && existsSync(cfg.override)) {
+    if (includeOverride && cfg.override && existsSync(cfg.override)) {
       args.push('-f', cfg.override)
     }
     return args
@@ -93,8 +98,12 @@ export function dockerCreateCompose(cfg: ComposeConfig): DockerCompose {
         ...(opts.quiet ? { capture: true } : {}),
       })
     },
-    async down(removeVolumes = false, opts: { quiet?: boolean } = {}) {
-      const args = ['docker', ...baseArgs(), 'down']
+    async down(removeVolumes = false, opts: DownOptions = {}) {
+      // Full removal must tolerate a stale port override after a pull renamed services.
+      const args = ['docker', ...baseArgs(!opts.removeOrphans), ...envArgs(), 'down']
+      if (opts.removeOrphans) {
+        args.push('--remove-orphans')
+      }
       if (removeVolumes) {
         args.push('-v')
       }

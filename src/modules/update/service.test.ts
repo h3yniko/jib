@@ -30,6 +30,7 @@ void test('update pins npm and Linux maintenance to the same global installation
     uid: 0,
     systemInstall: true,
     entrypoint,
+    canPrompt: false,
     async runCommand(command) {
       commands.push(command)
       if (command[0] === 'npm') {
@@ -48,9 +49,7 @@ void test('update pins npm and Linux maintenance to the same global installation
     prefix,
     'deployjib@latest',
   ])
-  assert.deepEqual(commands[1], [bin, 'migrate'])
-  assert.deepEqual(commands[3], ['systemctl', 'restart', 'jib-watcher.service'])
-  assert.deepEqual(commands[4], [bin, 'init', '--check', '--interactive=never'])
+  assert.deepEqual(commands.slice(1), [[bin, 'update', '--post-install', '--interactive=never']])
 })
 
 void test('a broken npm replacement stops before migrations or restart', async (ctx) => {
@@ -135,12 +134,116 @@ void test('failed migrations stop the update before the watcher restart', async 
     uid: 0,
     systemInstall: true,
     entrypoint,
+    postInstall: true,
+    canPrompt: true,
     runCommand(command) {
       commands.push(command)
       return Promise.resolve(command[1] === 'migrate' ? 1 : 0)
     },
   })
   assert.match(result?.message ?? '', /migrate exited/)
+  assert.deepEqual(commands, [[bin, 'migrate']])
+})
+
+void test('post-install runs once in the verified CLI and only restarts an active matching watcher', async (ctx) => {
+  const { entrypoint, bin } = await installation(ctx)
+  const commands: string[][] = []
+  const options = {
+    entrypoint,
+    uid: 0,
+    platform: 'linux' as const,
+    systemInstall: true,
+    postInstall: true,
+    canPrompt: false,
+    runCommand: async (command: string[]) => {
+      commands.push(command)
+      return 0
+    },
+  }
+  for (const path of [bin, await realpath(bin), entrypoint]) {
+    commands.length = 0
+    const error = await updateRunResult({
+      ...options,
+      readWatcher: async () =>
+        `ExecStart={ path=${path} ; argv[]=${path} watch ; ... }\nActiveState=active\n`,
+    })
+    assert.equal(error, undefined)
+    assert.deepEqual(commands, [
+      [bin, 'migrate', '--interactive=never'],
+      ['systemctl', 'try-restart', 'jib-watcher.service'],
+      [bin, 'init', '--check', '--interactive=never'],
+    ])
+  }
+  commands.length = 0
+  assert.equal(
+    await updateRunResult({ ...options, readWatcher: async () => 'ActiveState=inactive\n' }),
+    undefined,
+  )
+  assert.deepEqual(commands, [
+    [bin, 'migrate', '--interactive=never'],
+    [bin, 'init', '--check', '--interactive=never'],
+  ])
+})
+
+void test('an old installation, missing executable or custom wrapper leaves the running watcher alone', async (ctx) => {
+  const { entrypoint, bin } = await installation(ctx)
+  const other = await installation(ctx)
+  for (const path of [other.bin, join(other.prefix, 'missing'), process.execPath]) {
+    const commands: string[][] = []
+    const error = await updateRunResult({
+      entrypoint,
+      platform: 'linux',
+      uid: 0,
+      systemInstall: true,
+      postInstall: true,
+      canPrompt: true,
+      readWatcher: async () =>
+        `ActiveState=active\nExecStart={ path=${path} ; argv[]=${path} watch ; ... }`,
+      runCommand: async (command) => {
+        commands.push(command)
+        return 0
+      },
+    })
+    assert.match(error?.message ?? '', /Skipped restart.*ExecStart.*daemon-reload/)
+    assert.deepEqual(commands, [[bin, 'migrate']])
+  }
+})
+
+void test('post-install refuses user, non-Linux and non-system contexts without sudo or npm', async (ctx) => {
+  const { entrypoint } = await installation(ctx)
+  for (const override of [
+    { uid: 1000 },
+    { systemInstall: false },
+    { platform: 'darwin' as const },
+  ]) {
+    const error = await updateRunResult({
+      entrypoint,
+      platform: 'linux',
+      uid: 0,
+      systemInstall: true,
+      postInstall: true,
+      ...override,
+      runCommand: () => assert.fail('unexpected command'),
+    })
+    assert.match(error?.message ?? '', /requires the root-owned Linux/)
+  }
+})
+
+void test('interactive npm handoff propagates a child failure without running another update', async (ctx) => {
+  const { entrypoint, bin } = await installation(ctx)
+  const commands: string[][] = []
+  const error = await updateRunResult({
+    entrypoint,
+    platform: 'linux',
+    uid: 0,
+    systemInstall: true,
+    canPrompt: true,
+    runCommand: async (command) => {
+      commands.push(command)
+      return command[0] === 'npm' ? 0 : 1
+    },
+  })
+  assert.match(error?.message ?? '', /post-install maintenance exited/)
   assert.equal(commands.length, 2)
-  assert.deepEqual(commands[1], [bin, 'migrate'])
+  assert.deepEqual(commands[1], [bin, 'update', '--post-install'])
 })

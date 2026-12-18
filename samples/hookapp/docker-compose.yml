@@ -4,5 +4,8 @@ services:
     command: ["node", "migrate.js"]
   app:
     build: .
+    depends_on:
+      migrations:
+        condition: service_completed_successfully
     ports:
       - "7000:7000"

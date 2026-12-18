@@ -1,7 +1,8 @@
 import { mkdir, rm } from 'node:fs/promises'
 import type { App, Config } from '@jib/config'
 import { InternalError, type JibError, NotFoundError, ValidationError } from '@jib/errors'
-import { type Paths, pathsDockerHubImage, pathsRepoPath } from '@jib/paths'
+import { type Paths, pathsDockerHubImage, pathsRepoPath, pathsIsExternalRepoURL } from '@jib/paths'
+import { githubCleanLegacyOrigin } from './backend/github/remote-url.ts'
 import * as git from './git.ts'
 import { resolveSourceDriverResult } from './registry.ts'
 import { sourcesSyncLocalCheckout, sourcesSyncRemoteCheckout } from './sync.ts'
@@ -110,6 +111,16 @@ export async function sourcesSync(
 
   const source = await sourcesResolve(cfg, paths, target, ref)
   if (source instanceof Error) {
+    // Successful sync already resets origin before fetching. Probes stay read-only.
+    if (!pathsIsExternalRepoURL(app.repo)) {
+      const cleanup = await githubCleanLegacyOrigin(
+        pathsRepoPath(paths, target.app, app.repo),
+        app.repo,
+      )
+      if (cleanup) {
+        return new InternalError(`${source.message}. ${cleanup.message}`, { cause: source })
+      }
+    }
     return source
   }
   return sourcesSyncRemoteCheckout(target.app, source)

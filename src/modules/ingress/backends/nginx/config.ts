@@ -1,10 +1,11 @@
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { DEFAULT_INGRESS_MAX_BODY_SIZE } from '@jib/config'
+import { configLoad, DEFAULT_INGRESS_MAX_BODY_SIZE } from '@jib/config'
 import type { Config } from '@jib/config'
 import { InternalError, type JibError } from '@jib/errors'
 import type { Paths } from '@jib/paths'
 import { type ExecFn, ingressGetExec } from '../../exec.ts'
+import { ingressWithLock } from '../../lock.ts'
 
 const GLOBAL_CONF_FILENAME = '00-jib-ingress.conf'
 const NGINX_BIN = '/usr/sbin/nginx'
@@ -22,14 +23,32 @@ export async function ingressWriteNginxGlobalConfig(
   }
 }
 
-/** Repairs global config drift, validates and reloads nginx, and restores files on failure. */
-export async function ingressApplyNginxConfig(
+/** Used by standalone config edits and the ingress body limit migration. */
+export function ingressApplyNginxConfig(
+  paths: Paths,
+  config: Config,
+  exec: ExecFn = ingressGetExec(),
+) {
+  return ingressWithLock(paths, () => ingressApplyNginxConfigLocked(paths, config, exec))
+}
+
+/** Caller holds the global lock through any subsequent route changes. */
+export async function ingressApplyNginxConfigLocked(
   paths: Paths,
   config: Config,
   exec: ExecFn = ingressGetExec(),
 ): Promise<JibError | undefined> {
   const path = join(paths.nginxDir, GLOBAL_CONF_FILENAME)
   const desired = globalConfigBody(config)
+  const current = await configLoad(paths.configFile)
+  if (current instanceof Error) {
+    return current
+  }
+  if (globalConfigBody(current) !== desired) {
+    return new InternalError(
+      'Global ingress settings changed. Retry with the current configuration.',
+    )
+  }
   let previous: string | undefined
   const temporary = `${path}.${process.pid}.tmp`
   try {
@@ -46,7 +65,7 @@ export async function ingressApplyNginxConfig(
     await mkdir(paths.nginxDir, { recursive: true, mode: 0o755 })
     await writeFile(temporary, desired, { mode: 0o644 })
     await rename(temporary, path)
-    const error = await reloadNginx(exec)
+    const error = await ingressReloadNginx(exec)
     if (error) {
       try {
         if (previous === undefined) {
@@ -79,7 +98,7 @@ client_max_body_size ${config.ingress?.max_body_size ?? DEFAULT_INGRESS_MAX_BODY
 `
 }
 
-async function reloadNginx(exec: ExecFn): Promise<InternalError | undefined> {
+export async function ingressReloadNginx(exec: ExecFn): Promise<InternalError | undefined> {
   const test = await exec(['sudo', NGINX_BIN, '-t'])
   if (!test.ok) {
     return new InternalError(`nginx -t failed: ${test.stderr.trim()}`)

@@ -32,9 +32,7 @@ export async function githubInstallationList(
 
   try {
     if (response.status !== 200) {
-      return new InternalError(
-        `listing installations: HTTP ${response.status}: ${await response.text()}`,
-      )
+      return new InternalError(`listing installations: HTTP ${response.status}`)
     }
     return (await response.json()) as RawInstallation[]
   } catch (error) {

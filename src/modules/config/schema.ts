@@ -52,21 +52,33 @@ export const HealthCheckSchema = z.object({
   port: z.number().int().min(1).max(65535),
 })
 
-export const PreDeployHookSchema = z.object({
-  service: z.string().min(1),
-})
-
-export const AppSchema = z.object({
-  repo: z.string().min(1),
-  image: z.string().min(1).optional(),
-  source: z.string().optional(),
-  branch: z.string().default('main'),
-  compose: StringOrSlice.optional(),
-  health: z.array(HealthCheckSchema).optional(),
-  pre_deploy: z.array(PreDeployHookSchema).optional(),
-  domains: z.array(DomainSchema).default([]),
-  services: z.array(z.string()).optional(),
-})
+// Refuse legacy setup that would silently drop a migration on the next deployment.
+export const AppSchema = z.preprocess(
+  (value, ctx) => {
+    if (value && typeof value === 'object' && 'pre_deploy' in value) {
+      const legacy = value.pre_deploy
+      if (!Array.isArray(legacy) || legacy.length) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['pre_deploy'],
+          message:
+            'Move migration services into Compose depends_on with condition service_completed_successfully, then remove pre_deploy from the Jib config.',
+        })
+      }
+    }
+    return value
+  },
+  z.object({
+    repo: z.string().min(1),
+    image: z.string().min(1).optional(),
+    source: z.string().optional(),
+    branch: z.string().default('main'),
+    compose: StringOrSlice.optional(),
+    health: z.array(HealthCheckSchema).optional(),
+    domains: z.array(DomainSchema).default([]),
+    services: z.array(z.string()).optional(),
+  }),
+)
 
 export const NotificationsSchema = z.object({
   chatId: z
@@ -112,6 +124,5 @@ export type Source = z.infer<typeof SourceSchema>
 export type IngressConfig = z.infer<typeof IngressConfigSchema>
 export type Domain = z.infer<typeof DomainSchema>
 export type HealthCheck = z.infer<typeof HealthCheckSchema>
-export type PreDeployHook = z.infer<typeof PreDeployHookSchema>
 export type App = z.infer<typeof AppSchema>
 export type Config = z.infer<typeof ConfigSchema>

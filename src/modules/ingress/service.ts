@@ -1,6 +1,10 @@
-import type { App } from '@jib/config'
+import type { App, Config } from '@jib/config'
 import { type JibError, ValidationError } from '@jib/errors'
-import type { IngressClaim, IngressOperator, IngressProgress } from './types.ts'
+import type { Paths } from '@jib/paths'
+import { ingressCreateOperator } from './backends/index.ts'
+import { ingressApplyNginxConfigLocked } from './backends/nginx/config.ts'
+import { ingressWithLock } from './lock.ts'
+import type { IngressClaim, IngressProgress } from './types.ts'
 
 /** Builds the ingress claim for one app, or returns a typed port error. */
 export function ingressBuildClaim(app: string, appCfg: App): IngressClaim | ValidationError | null {
@@ -22,30 +26,37 @@ export function ingressBuildClaim(app: string, appCfg: App): IngressClaim | Vali
   return { app, domains }
 }
 
-/** Applies the ingress claim through the active operator. */
-export async function ingressClaim(
-  operator: IngressOperator,
+/** Reconcile global settings and this app's routes under a single lock. */
+export async function ingressApplyApp(
+  ctx: { paths: Paths; cfg: Config },
   app: string,
-  appCfg: App,
-  onProgress?: (progress: IngressProgress) => void,
+  ops = { applyGlobal: ingressApplyNginxConfigLocked, createOperator: ingressCreateOperator },
 ): Promise<JibError | undefined> {
-  const claim = ingressBuildClaim(app, appCfg)
-  if (!claim) {
-    return await operator.release(app, onProgress)
+  const appCfg = ctx.cfg.apps[app]
+  if (!appCfg) {
+    return new ValidationError(`App ${app} missing from config`)
   }
+  const claim = ingressBuildClaim(app, appCfg)
   if (claim instanceof Error) {
     return claim
   }
-  return await operator.claim(claim, onProgress)
+  return ingressWithLock(ctx.paths, async () => {
+    const error = await ops.applyGlobal(ctx.paths, ctx.cfg)
+    if (error) {
+      return error
+    }
+    const operator = ops.createOperator(ctx.paths)
+    return claim ? operator.claim(claim) : operator.release(app)
+  })
 }
 
-/** Releases ingress state for an app through the active operator. */
-export async function ingressRelease(
-  operator: IngressOperator,
+export function ingressRelease(
+  paths: Paths,
   app: string,
   onProgress?: (progress: IngressProgress) => void,
-): Promise<JibError | undefined> {
-  return await operator.release(app, onProgress)
+  createOperator = ingressCreateOperator,
+) {
+  return ingressWithLock(paths, () => createOperator(paths).release(app, onProgress))
 }
 
 /** Returns a domain port or a validation error when the resolved config is incomplete. */

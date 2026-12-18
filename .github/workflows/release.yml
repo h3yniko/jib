@@ -35,6 +35,9 @@ jobs:
           npm run lint
           npm run typecheck
 
+      - name: Test
+        run: npm test
+
       - name: Build package
         run: npm run build
 

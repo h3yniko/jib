@@ -54,15 +54,19 @@ async function addRollbackAfterFailure(
   failure: unknown,
   rollback: (result: AddFlowResult) => Promise<undefined | JibError>,
 ): Promise<JibError> {
+  const message = failure instanceof Error ? failure.message : String(failure)
   try {
     const rollbackError = await rollback(addResult)
     if (rollbackError instanceof Error) {
-      return rollbackError
+      return new InternalError(`${message}. Add rollback failed: ${rollbackError.message}`, {
+        cause: { failure, rollbackError },
+      })
     }
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
-    return new InternalError(`rollback add: ${message}`, { cause: error })
+    return new InternalError(
+      `${message}. Add rollback failed: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: { failure, error } },
+    )
   }
-  const message = failure instanceof Error ? failure.message : String(failure)
   return new RollbackError(message, failure)
 }

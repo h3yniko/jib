@@ -1,7 +1,7 @@
 import { CliError } from '@jib/cli'
 import { configLoadContext, configNormalizeByteSize, configWrite } from '@jib/config'
+import { ingressApplyNginxConfig } from '@jib/ingress'
 import type { ArgumentsCamelCase, CommandModule } from 'yargs'
-import { ingressApplyNginxConfig } from '../modules/ingress/backends/nginx/config.ts'
 import { cmdCreateHandler } from './handler.ts'
 
 interface IngressSetArgs {

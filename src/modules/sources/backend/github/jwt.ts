@@ -67,20 +67,17 @@ export async function githubJwtGenerateInstallationToken(
 
   try {
     if (response.status !== 201) {
-      return new InternalError(
-        `creating access token: HTTP ${response.status}: ${await response.text()}`,
-      )
+      return new InternalError(`creating access token: HTTP ${response.status}`)
     }
     const data = (await response.json()) as { token?: string; expires_at?: string }
-    if (!data.token) {
+    if (typeof data.token !== 'string' || !data.token) {
       return new InternalError('GitHub returned no token')
     }
     return {
       token: data.token,
       expiresAt: data.expires_at ? new Date(data.expires_at) : new Date(Date.now() + 3_600_000),
     }
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
-    return new InternalError(`reading access token response: ${message}`, { cause: error })
+  } catch {
+    return new InternalError('Cannot read GitHub access token response')
   }
 }

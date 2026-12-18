@@ -1,6 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import { InternalError, type JibError, errorsToJibError } from '@jib/errors'
 import { ingressGetExec } from '../../exec.ts'
+import { ingressWithLock } from '../../lock.ts'
 import type { IngressHook } from '../types.ts'
 import { ingressWriteNginxGlobalConfig } from './config.ts'
 
@@ -29,34 +30,36 @@ export const ingressInstall: IngressHook = async (ctx): Promise<JibError | undef
       }
     }
 
-    log.info(`creating ${ctx.paths.nginxDir}`)
-    const globalConfigError = await ingressWriteNginxGlobalConfig(ctx.paths.nginxDir, ctx.config)
-    if (globalConfigError) {
-      return globalConfigError
-    }
-
-    const desired = includeSnippet(ctx.paths.nginxDir)
-    let existing = ''
-    try {
-      existing = await readFile(JIB_INCLUDE_PATH, 'utf8')
-    } catch (error) {
-      if (!isMissingPathError(error)) {
-        return errorsToJibError(error)
+    return await ingressWithLock(ctx.paths, async () => {
+      log.info(`creating ${ctx.paths.nginxDir}`)
+      const globalConfigError = await ingressWriteNginxGlobalConfig(ctx.paths.nginxDir, ctx.config)
+      if (globalConfigError) {
+        return globalConfigError
       }
-    }
-    if (existing === desired) {
-      log.info(`${JIB_INCLUDE_PATH} already current`)
-    } else {
-      log.info(`writing ${JIB_INCLUDE_PATH}`)
-      await writeFile(JIB_INCLUDE_PATH, desired, { mode: 0o644 })
-    }
 
-    log.info('systemctl daemon-reload')
-    const reload = await exec(['sudo', 'systemctl', 'daemon-reload'])
-    if (!reload.ok) {
-      return new InternalError(`systemctl daemon-reload failed: ${reload.stderr.trim()}`)
-    }
-    return undefined
+      const desired = includeSnippet(ctx.paths.nginxDir)
+      let existing = ''
+      try {
+        existing = await readFile(JIB_INCLUDE_PATH, 'utf8')
+      } catch (error) {
+        if (!isMissingPathError(error)) {
+          return errorsToJibError(error)
+        }
+      }
+      if (existing === desired) {
+        log.info(`${JIB_INCLUDE_PATH} already current`)
+      } else {
+        log.info(`writing ${JIB_INCLUDE_PATH}`)
+        await writeFile(JIB_INCLUDE_PATH, desired, { mode: 0o644 })
+      }
+
+      log.info('systemctl daemon-reload')
+      const reload = await exec(['sudo', 'systemctl', 'daemon-reload'])
+      if (!reload.ok) {
+        return new InternalError(`systemctl daemon-reload failed: ${reload.stderr.trim()}`)
+      }
+      return undefined
+    })
   } catch (error) {
     return errorsToJibError(error)
   }

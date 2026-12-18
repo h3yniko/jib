@@ -10,6 +10,7 @@ export async function deployRunFlow(
   deps: DeployDeps,
   cmd: DeployCmd,
   emit: DeployProgress,
+  reconcile = reconcileApp,
 ): Promise<JibError | DeployResult> {
   const start = Date.now()
 
@@ -23,9 +24,9 @@ export async function deployRunFlow(
   }
 
   try {
-    const error = await reconcileApp(
+    const error = await reconcile(
       { cfg: deps.config, paths: deps.paths },
-      { app: cmd.app, workdir: cmd.workdir, rebuild: true, preDeploy: true, emit },
+      { app: cmd.app, workdir: cmd.workdir, rebuild: true, emit },
     )
     if (error) {
       return error

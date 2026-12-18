@@ -1,4 +1,3 @@
-import { join } from 'node:path'
 import type { Config } from '@jib/config'
 import { dockerAllHealthy, dockerCheckHealth, dockerComposeFor } from '@jib/docker'
 import {
@@ -8,11 +7,10 @@ import {
   ValidationError,
   errorsToJibError,
 } from '@jib/errors'
-import { ingressClaim, ingressCreateOperator } from '@jib/ingress'
+import { ingressApplyApp } from '@jib/ingress'
 import type { Paths } from '@jib/paths'
-import { type AppState, stateAcquireLock, stateLoad, stateSave } from '@jib/state'
+import { stateLoad, stateSave } from '@jib/state'
 import { deployLinkSecrets, deploySyncOverride } from '@/modules/deploy/support.ts'
-import { ingressApplyNginxConfig } from '@/modules/ingress/backends/nginx/config.ts'
 import { reconcileDesiredState } from './desired.ts'
 
 interface ReconcileContext {
@@ -23,7 +21,6 @@ interface ReconcileInput {
   app: string
   workdir: string
   rebuild: boolean
-  preDeploy?: boolean
   emit?: (step: string, message: string) => void
 }
 
@@ -34,10 +31,7 @@ const defaultDeps = {
   load: stateLoad,
   save: stateSave,
   checkHealth: dockerCheckHealth,
-  acquireLock: stateAcquireLock,
-  applyGlobal: ingressApplyNginxConfig,
-  createOperator: ingressCreateOperator,
-  claim: ingressClaim,
+  applyIngress: ingressApplyApp,
 }
 
 /** Reconciles one app while its caller holds the app lock. */
@@ -92,15 +86,6 @@ export async function reconcileApp(
         return error
       }
     }
-    if (input.preDeploy) {
-      for (const hook of appCfg.pre_deploy ?? []) {
-        emit('pre_deploy', `running ${hook.service}`)
-        const error = await compose.run(hook.service, [])
-        if (error) {
-          return error
-        }
-      }
-    }
     emit(
       'up',
       state.applied.runtime === desired.runtime
@@ -123,52 +108,22 @@ export async function reconcileApp(
     if (runtimeSaveError) {
       return runtimeSaveError
     }
-    const ingressError = await applyIngress(ctx, input, deps, {
-      state,
-      fingerprint: desired.ingress,
-    })
+    emit('ingress', 'reconciling current routes and global ingress settings')
+    const ingressError = await deps.applyIngress(ctx, input.app)
     if (ingressError) {
       return ingressError
     }
+    state.applied.ingress = desired.ingress
+    const ingressSaveError = await deps.save(ctx.paths.stateDir, input.app, state)
+    if (ingressSaveError) {
+      return ingressSaveError
+    }
     if (!input.rebuild && buildPending) {
       return new ValidationError(
-        `runtime and ingress applied for ${input.app}, but build inputs changed or the previous build is unverified; run "jib rebuild ${input.app}" or "jib deploy ${input.app}"`,
+        `runtime and ingress applied for ${input.app}, but build inputs changed or the previous build is unverified; run "jib rebuild ${input.app}"`,
       )
     }
   } catch (error) {
     return errorsToJibError(error)
   }
-}
-
-/** Serializes nginx validation and reload because they observe every app's routes. */
-async function applyIngress(
-  ctx: ReconcileContext,
-  input: ReconcileInput,
-  deps: typeof defaultDeps,
-  applied: { state: AppState; fingerprint: string },
-): Promise<JibError | undefined> {
-  input.emit?.('ingress', 'reconciling current routes and global ingress settings')
-  // nginx validation/reload observes every app, so serialize across app locks.
-  const release = await deps.acquireLock(join(ctx.paths.locksDir, 'ingress'), 'global')
-  if (release instanceof Error) {
-    return release
-  }
-  try {
-    const globalError = await deps.applyGlobal(ctx.paths, ctx.cfg)
-    if (globalError) {
-      return globalError
-    }
-    const error = await deps.claim(
-      deps.createOperator(ctx.paths),
-      input.app,
-      ctx.cfg.apps[input.app]!,
-    )
-    if (error) {
-      return error
-    }
-  } finally {
-    await release()
-  }
-  applied.state.applied.ingress = applied.fingerprint
-  return await deps.save(ctx.paths.stateDir, input.app, applied.state)
 }

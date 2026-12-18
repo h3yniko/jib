@@ -1,6 +1,5 @@
 import { CliError } from '@jib/cli'
 import type { App, Config } from '@jib/config'
-import { configLoad } from '@jib/config'
 import { NotFoundError, type JibError } from '@jib/errors'
 import type { Paths } from '@jib/paths'
 import { consola } from 'consola'
@@ -56,17 +55,7 @@ export async function addRollbackApp(
   originalCfg: Config,
   finalApp: App,
 ): Promise<JibError | undefined> {
-  const cfgResult = await configLoad(paths.configFile)
-  const cfg =
-    cfgResult instanceof Error
-      ? {
-          ...originalCfg,
-          apps: { ...originalCfg.apps, [app]: finalApp },
-        }
-      : cfgResult
-  if (!cfg.apps[app]) {
-    return undefined
-  }
+  const cfg = { ...originalCfg, apps: { ...originalCfg.apps, [app]: finalApp } }
   const result = await removeApp({ paths, cfg }, app)
   return result instanceof NotFoundError ? undefined : result
 }

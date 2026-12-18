@@ -1,7 +1,8 @@
 import { configLoadContext } from '@jib/config'
-import { deployRebuildApp, deployRestartApp, deployStartApp, deployStopApp } from '@jib/deploy'
+import { deployRestartApp, deployStartApp, deployStopApp } from '@jib/deploy'
 import { consola } from 'consola'
 import type { CommandModule } from 'yargs'
+import { deployRebuildApp } from '@/flows/deploy/run.ts'
 import { cmdCreateHandler } from './handler.ts'
 
 const lifecycleCommands = [

@@ -1,5 +1,4 @@
-import { rm } from 'node:fs/promises'
-import { type JibError, errorsToJibError } from '@jib/errors'
+import { InternalError, type JibError, errorsToJibError } from '@jib/errors'
 import { pathsPathExistsResult } from '@jib/paths'
 import * as git from './git.ts'
 
@@ -16,27 +15,18 @@ export async function sourcesEnsureCheckout(
       return initialExists
     }
 
-    let workdirExists = initialExists
-    if (workdirExists) {
-      const [repoReady, hasRemote] = await Promise.all([
-        git.sourcesGitIsRepo(workdir),
-        git.sourcesGitHasRemote(workdir),
-      ])
-      if (!repoReady || !hasRemote) {
-        await rm(workdir, { recursive: true, force: true })
-        workdirExists = false
-      }
+    if (!initialExists) {
+      return await git.sourcesGitClone(url, workdir, { branch, env })
     }
-
-    if (!workdirExists) {
-      const cloneError = await git.sourcesGitClone(url, workdir, { branch, env })
-      if (cloneError instanceof Error) {
-        await rm(workdir, { recursive: true, force: true })
-        return cloneError
-      }
-      return undefined
+    const [repoReady, hasRemote] = await Promise.all([
+      git.sourcesGitIsRepo(workdir),
+      git.sourcesGitHasRemote(workdir),
+    ])
+    if (!repoReady || !hasRemote) {
+      return new InternalError(
+        `Cannot verify the Git checkout at ${workdir}. Check ownership, Git access and the origin remote, or move the directory aside before retrying.`,
+      )
     }
-
     return await git.sourcesGitSetRemoteUrl(workdir, url)
   } catch (error) {
     return errorsToJibError(error)

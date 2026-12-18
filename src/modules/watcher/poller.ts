@@ -3,16 +3,7 @@ import { InternalError, type JibError } from '@jib/errors'
 import type { Logger } from '@jib/logging'
 import type { Paths } from '@jib/paths'
 import { sourcesProbe } from '@jib/sources'
-import { stateAcquireLock, stateLoad, stateSave } from '@jib/state'
 import { deployRun } from '@/flows/deploy/run.ts'
-
-const defaultDeps = {
-  probe: sourcesProbe,
-  deploy: deployRun,
-  acquireLock: stateAcquireLock,
-  load: stateLoad,
-  save: stateSave,
-}
 
 /** Parses `poll_interval`, defaulting to 5 minutes only for invalid raw strings. */
 export function watcherParsePollInterval(raw: string): number {
@@ -21,16 +12,17 @@ export function watcherParsePollInterval(raw: string): number {
 interface PollAppContext {
   cfg: Config
   paths: Paths
-  log: Logger
 }
 
 /** Skips the latest automatic attempt and current deployed revision across watcher restarts. */
 export async function watcherPollApp(
   ctx: PollAppContext,
   appName: string,
-  deps = defaultDeps,
-): Promise<InternalError | undefined> {
-  const { cfg, paths, log } = ctx
+  deps: { probe: typeof sourcesProbe; operations?: Parameters<typeof deployRun>[2] } = {
+    probe: sourcesProbe,
+  },
+): Promise<JibError | undefined> {
+  const { cfg, paths } = ctx
   const app = cfg.apps[appName]
   if (!app || !app.repo || app.repo === 'local') {
     return
@@ -43,34 +35,13 @@ export async function watcherPollApp(
     if (!source) {
       return
     }
-    const release = await deps.acquireLock(paths.locksDir, appName, { blocking: false })
-    if (release instanceof Error) {
-      return release
-    }
-    try {
-      const state = await deps.load(paths.stateDir, appName)
-      if (state instanceof Error) {
-        return state
-      }
-      if (source.sha === state.deployed_sha || source.sha === state.last_auto_attempted_sha) {
-        return
-      }
-      // Record before deploying: crashes and failed preparation must not restart the retry loop.
-      state.last_auto_attempted_sha = source.sha
-      const saveError = await deps.save(paths.stateDir, appName, state)
-      if (saveError) {
-        return saveError
-      }
-    } finally {
-      await release()
-    }
-    log.info(`${appName}: attempting revision ${source.sha.slice(0, 7)}`)
-    const result = await deps.deploy(ctx, { app: appName, trigger: 'auto', ref: source.sha })
+    const result = await deployRun(
+      ctx,
+      { app: appName, trigger: 'auto', ref: source.sha },
+      deps.operations,
+    )
     if (result instanceof Error) {
-      return new InternalError(
-        `deploy ${appName}: ${result.message}; automatic retries paused for ${source.sha.slice(0, 7)}; push a new revision or run "jib deploy ${appName}" to retry`,
-        { cause: result },
-      )
+      return result
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
@@ -91,7 +62,7 @@ export async function watcherRunPollCycle(deps: PollerDeps): Promise<JibError | 
     return cfg
   }
   for (const name of Object.keys(cfg.apps)) {
-    const error = await watcherPollApp({ cfg, paths: deps.paths, log: deps.log }, name)
+    const error = await watcherPollApp({ cfg, paths: deps.paths }, name)
     if (error) {
       deps.log.warn(`${name}: poll error: ${error.message}`)
     }

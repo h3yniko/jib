@@ -34,7 +34,6 @@ export type AddFlowState =
   | 'confirmed'
   | 'config_written'
   | 'secrets_written'
-  | 'routes_claimed'
 
 export interface AddFlowParams {
   appName: string

@@ -15,7 +15,11 @@ import { telegramSend } from '@/modules/notifications/telegram.ts'
 
 type Notification = { kind: 'test' } | { kind: 'deployment'; text: string } | { kind: 'daily' }
 
-export async function notificationsDeliver(ctx: NotificationsContext, input: Notification) {
+export async function notificationsDeliver(
+  ctx: NotificationsContext,
+  input: Notification,
+  ops = { report: statusCreateDailyReport, send: telegramSend },
+) {
   return notificationsWithLock(ctx, async () => {
     const cfg = await configLoad(ctx.paths.configFile)
     if (cfg instanceof Error) {
@@ -34,6 +38,7 @@ export async function notificationsDeliver(ctx: NotificationsContext, input: Not
     if (!token) {
       return new ValidationError('bot token is missing; rerun notification setup')
     }
+    let text: string
     if (input.kind === 'daily') {
       const path = join(ctx.paths.stateDir, 'notifications-date')
       const previous = await readFile(path, 'utf8').catch((error: NodeJS.ErrnoException) => {
@@ -51,19 +56,20 @@ export async function notificationsDeliver(ctx: NotificationsContext, input: Not
       if (previous === date) {
         return undefined
       }
-      // Claim before I/O: neither a crash nor a repeated DST hour should replay the report.
+      const report = await ops.report(ctx, settings.timezone)
+      if (report instanceof Error) {
+        return report
+      }
+      text = report
+      // Preparation can retry. Claim before dispatch so uncertain delivery cannot replay.
       const claimed = await notificationsWriteFile(path, date)
       if (claimed) {
         return claimed
       }
+    } else {
+      text = input.kind === 'test' ? `Jib · ${hostname()}\nTest notification` : input.text
     }
-    const text =
-      input.kind === 'daily'
-        ? await statusCreateDailyReport(ctx, settings.timezone)
-        : input.kind === 'test'
-          ? `Jib · ${hostname()}\nTest notification`
-          : input.text
-    return text instanceof Error ? text : telegramSend({ token }, settings.chatId, text)
+    return ops.send({ token }, settings.chatId, text)
   })
 }
 

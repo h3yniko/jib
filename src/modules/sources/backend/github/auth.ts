@@ -6,7 +6,6 @@ import { githubGetSource } from './config-edit.ts'
 import { githubInstallationFindForOrg } from './installation.ts'
 import { githubJwtGenerateInstallationToken } from './jwt.ts'
 import { githubDeployKeyPaths } from './keygen.ts'
-import { githubRemoteSetToken } from './remote-url.ts'
 
 /** Result of resolving live git credentials for a repo. */
 export interface AuthResult {
@@ -63,15 +62,4 @@ export async function githubAuthRefresh(
     return installationToken
   }
   return { token: installationToken.token }
-}
-
-/** Applies an auth result to a checkout before subsequent git operations. */
-export async function githubAuthApply(
-  auth: AuthResult,
-  repoDir: string,
-  repo: string,
-): Promise<JibError | undefined> {
-  if (auth.token) {
-    return githubRemoteSetToken(repoDir, repo, auth.token)
-  }
 }
