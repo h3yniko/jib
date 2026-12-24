@@ -7,6 +7,7 @@ export interface DockerContainerStatus {
   service: string
   state: string
   status: string
+  completedJob: boolean
 }
 
 /** Owns Compose's project naming, JSON/JSON-lines variants, and status error mapping. */
@@ -30,18 +31,51 @@ export async function dockerCollectContainerStatus(
           .split('\n')
           .filter(Boolean)
           .map((line) => JSON.parse(line))
-    const parsed = z
-      .array(z.object({ Service: z.string(), State: z.string(), Status: z.string() }))
-      .safeParse(rows)
-    if (!parsed.success) {
-      return new InternalError('container status unavailable: invalid Docker response')
-    }
-    return parsed.data.map((row) => ({
-      service: row.Service,
-      state: row.State,
-      status: row.Status,
-    }))
+    return dockerParseContainerStatus(rows)
   } catch (error) {
     return new InternalError('container status unavailable', { cause: error })
   }
+}
+
+/** Normalizes the containers returned by one Compose project. */
+export function dockerParseContainerStatus(rows: unknown): DockerContainerStatus[] | InternalError {
+  const parsed = z
+    .array(
+      z.object({
+        Service: z.string(),
+        State: z.string(),
+        Status: z.string(),
+        ExitCode: z.number().int().optional(),
+        Labels: z.union([z.string(), z.record(z.string())]).nullish(),
+      }),
+    )
+    .safeParse(rows)
+  if (!parsed.success) {
+    return new InternalError('container status unavailable: invalid Docker response')
+  }
+
+  const jobs = new Set<string>()
+  const label = 'com.docker.compose.depends_on'
+  for (const { Labels } of parsed.data) {
+    // Compose flattens labels with commas, but depends_on also uses commas between dependencies.
+    const dependencies =
+      typeof Labels === 'string'
+        ? Labels.split(/,(?=[^,=]+=)/)
+            .find((entry) => entry.startsWith(`${label}=`))
+            ?.slice(label.length + 1)
+        : Labels?.[label]
+    for (const dependency of dependencies?.split(',') ?? []) {
+      const [service, condition] = dependency.split(':')
+      if (service && condition === 'service_completed_successfully') {
+        jobs.add(service)
+      }
+    }
+  }
+
+  return parsed.data.map((row) => ({
+    service: row.Service,
+    state: row.State,
+    status: row.Status,
+    completedJob: row.State === 'exited' && row.ExitCode === 0 && jobs.has(row.Service),
+  }))
 }

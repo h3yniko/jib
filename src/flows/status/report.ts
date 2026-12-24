@@ -1,6 +1,11 @@
 import { configLoad } from '@jib/config'
 import type { Paths } from '@jib/paths'
-import { stateCollectApps, stateCollectServices, stateCollectSources } from '@jib/state'
+import {
+  type AppStatus,
+  stateCollectApps,
+  stateCollectServices,
+  stateCollectSources,
+} from '@jib/state'
 import {
   machineCollectStatus,
   machineFormatStatus,
@@ -20,6 +25,26 @@ export async function statusCollectSnapshot(ctx: { paths: Paths }) {
     stateCollectApps(cfg, ctx.paths),
   ])
   return { machine, services, sources, apps }
+}
+
+/** Renders the app summary while keeping each container's actual state visible. */
+export function statusFormatApp(app: AppStatus) {
+  const ok =
+    !app.containerError &&
+    app.containers.some((container) => container.state === 'running') &&
+    app.containers.every(
+      (container) =>
+        container.completedJob ||
+        (container.state === 'running' && !/unhealthy|health: starting/i.test(container.status)),
+    )
+  const state = app.containerError
+    ? 'unknown'
+    : app.containers.length === 0
+      ? 'no containers'
+      : app.containers
+          .map((container) => `${container.service}: ${container.state} (${container.status})`)
+          .join(', ')
+  return `${ok ? '✓' : '⚠'} ${app.name} — ${state}`
 }
 
 /** Produces a concise, plain-text report without claiming running containers are healthy. */
@@ -56,21 +81,7 @@ export async function statusCreateDailyReport(ctx: { paths: Paths }, timezone: s
     lines.push('⚠ App status unavailable; run jib status on the server')
   } else {
     for (const app of apps) {
-      const running =
-        !app.containerError &&
-        app.containers.length > 0 &&
-        app.containers.every(
-          (container) =>
-            container.state === 'running' && !/unhealthy|health: starting/i.test(container.status),
-        )
-      const state = app.containerError
-        ? 'unknown'
-        : app.containers.length === 0
-          ? 'no containers'
-          : app.containers
-              .map((container) => `${container.service}: ${container.state} (${container.status})`)
-              .join(', ')
-      lines.push(`${running ? '✓' : '⚠'} ${app.name} — ${state}`)
+      lines.push(statusFormatApp(app))
       if (app.lastDeploy) {
         lines.push(`  Last deploy: ${app.lastDeployStatus} · ${app.lastDeploy}`)
       }
