@@ -41,7 +41,7 @@ export function initPendingOptionalModules(config: Config, paths: Paths): FirstP
     if (manifest.required) {
       return false
     }
-    const enabled = config.modules[manifest.name]
+    const enabled = config[manifest.name] as boolean | undefined
     return (
       enabled === undefined ||
       (enabled &&

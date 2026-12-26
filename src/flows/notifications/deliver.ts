@@ -69,7 +69,7 @@ export async function notificationsDeliver(
     } else {
       text = input.kind === 'test' ? `Jib · ${hostname()}\nTest notification` : input.text
     }
-    return ops.send({ token }, settings.chatId, text)
+    return ops.send({ token }, settings.chat_id, text)
   })
 }
 

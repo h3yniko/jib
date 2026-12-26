@@ -1,4 +1,4 @@
-import { statfs } from 'node:fs/promises'
+import { statfs, mkdir } from 'node:fs/promises'
 import { isDeepStrictEqual } from 'node:util'
 import { type Config, configLoad } from '@jib/config'
 import { InternalError, type JibError, NotFoundError, errorsToJibError } from '@jib/errors'
@@ -124,7 +124,9 @@ export async function deployRun(
   await ops.notify(ctx, {
     app: input.app,
     revision,
-    ...(app.image || rebuild ? {} : { ref: input.trigger === 'auto' ? input.ref : app.branch }),
+    ...(app.repo === undefined || rebuild
+      ? {}
+      : { ref: input.trigger === 'auto' ? input.ref : app.branch }),
     trigger: input.trigger,
     success: !(result instanceof Error),
     stage,
@@ -190,6 +192,9 @@ async function attemptDeployment(
     }
     progress.prepared(sha)
     progress.emit('disk', 'checking disk space')
+    if (app.image) {
+      await mkdir(ready.workdir, { recursive: true, mode: 0o750 })
+    }
     const disk = await statfs(ready.workdir)
     const free = disk.bavail * disk.bsize
     if (free < 2 * 1024 * 1024 * 1024) {

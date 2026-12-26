@@ -21,9 +21,9 @@ void test('only explicit zero exits succeed with captured and inherited output',
   assert.notEqual((await dockerRealExec(['/nonexistent/jib-test'], { capture: true })).exitCode, 0)
 })
 
-void test('managed routes need a matching selected loopback TCP backend, legacy routes need a publication', () => {
-  const domain = { host: 'demo.example', port: 20001, container_port: 80, service: 'web' }
-  const app = AppSchema.parse({ repo: 'local', services: ['web'], domains: [domain] })
+void test('managed routes need a unique matching loopback TCP backend', () => {
+  const domain = { host: 'demo.example', host_port: 20001, port: 80, service: 'web' }
+  const app = AppSchema.parse({ repo: 'org/demo', domains: [domain] })
   const port = { published: '20001', target: 80, host_ip: '127.0.0.1' }
   const web = { ports: [port] }
   assert.deepEqual(
@@ -44,25 +44,12 @@ void test('managed routes need a matching selected loopback TCP backend, legacy 
     assert(error instanceof Error)
     assert(!error.message.includes('private-value'))
   }
-  const selected = { ...app, services: ['api'] }
-  assert(dockerValidateModel(selected, { services: { api: {}, web } }) instanceof Error)
-  assert.equal(
-    dockerValidateModel(selected, { services: { api: { depends_on: { web: {} } }, web } }),
-    undefined,
-  )
-  const legacy = AppSchema.parse({ repo: 'local', domains: [{ host: 'old.example', port: 20001 }] })
-  assert.equal(
-    dockerValidateModel(legacy, {
-      services: { web: { ports: [{ target: 80, published: 20001 }] } },
-    }),
-    undefined,
-  )
-  assert(dockerValidateModel(legacy, { services: { web, duplicate: web } }) instanceof Error)
-  assert(dockerValidateModel(legacy, { services: { web: {} } }) instanceof Error)
+  assert(dockerValidateModel(app, { services: { web, duplicate: web } }) instanceof Error)
+  assert.equal(dockerValidateModel(app, { services: { web, api: {} } }), undefined)
 })
 
 void test('an image app must resolve to its configured image without ambiguity', () => {
-  const app = AppSchema.parse({ repo: 'local', image: 'redis:7' })
+  const app = AppSchema.parse({ image: 'redis:7' })
   const service = { image: 'redis:7', volumes: [{ type: 'volume' }] }
   assert.equal(dockerValidateModel(app, { services: { app: service } }), undefined)
   assert(dockerValidateModel(app, { services: { app: { image: 'redis:6' } } }) instanceof Error)
@@ -75,8 +62,8 @@ void test('only a managed Dockerfile scaffold changes the Compose project direct
   const paths = pathsGetPaths('/demo')
   for (const file of ['nested/compose.yml', pathsManagedComposePath(paths, 'demo')]) {
     const cfg = ConfigSchema.parse({
-      config_version: 3,
-      apps: { demo: { repo: 'local', compose: [file] } },
+      config_version: 4,
+      apps: { demo: { repo: 'org/demo', compose: [file] } },
     })
     const compose = dockerComposeFor(cfg, paths, 'demo')
     assert(!(compose instanceof Error))

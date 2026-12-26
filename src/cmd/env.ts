@@ -3,7 +3,7 @@ import { configLoadContext } from '@jib/config'
 import { secretsCheckApp, secretsReadMasked, secretsRemove, secretsUpsert } from '@jib/secrets'
 import { consola } from 'consola'
 import type { ArgumentsCamelCase, CommandModule } from 'yargs'
-import { cmdCreateHandler } from './handler.ts'
+import { cmdCreateHandler, cmdJsonOptions, cmdWriteJson } from './handler.ts'
 
 const cliEnvCommands = [
   {
@@ -18,9 +18,10 @@ const cliEnvCommands = [
         } satisfies CommandModule<Record<string, unknown>, { app: string; pair: string }>)
         .command({
           command: 'list [app]',
+          builder: cmdJsonOptions,
           describe: 'Show environment variables for an app (or all apps)',
           handler: cmdCreateHandler(envListRunCommand),
-        } satisfies CommandModule<Record<string, unknown>, { app?: string }>)
+        } satisfies CommandModule<Record<string, unknown>, { app?: string; json?: boolean }>)
         .command({
           command: 'delete <app> <key>',
           describe: 'Remove an environment variable',
@@ -58,7 +59,7 @@ async function envSetRunCommand(args: ArgumentsCamelCase<{ app: string; pair: st
 }
 
 /** Prints masked env variables for one app or all apps. */
-async function envListRunCommand(args: ArgumentsCamelCase<{ app?: string }>) {
+async function envListRunCommand(args: ArgumentsCamelCase<{ app?: string; json?: boolean }>) {
   const requestedApp = typeof args.app === 'string' ? args.app : undefined
   const loaded = await configLoadContext()
   if (loaded instanceof Error) {
@@ -66,7 +67,7 @@ async function envListRunCommand(args: ArgumentsCamelCase<{ app?: string }>) {
   }
   const { cfg, paths } = loaded
   const apps = requestedApp ? [requestedApp] : Object.keys(cfg.apps).sort()
-  if (apps.length === 0) {
+  if (!args.json && apps.length === 0) {
     consola.log('no apps configured')
     return
   }
@@ -98,6 +99,14 @@ async function envListRunCommand(args: ArgumentsCamelCase<{ app?: string }>) {
     items.push({ app: appName, path: status.path, entries })
   }
 
+  if (args.json) {
+    return cmdWriteJson(
+      items.map(({ app, entries }) => ({
+        app,
+        entries: entries.map(({ key }) => ({ key, masked: '***' })),
+      })),
+    )
+  }
   for (const item of items) {
     if (!item.path) {
       consola.log(`${item.app} no env`)

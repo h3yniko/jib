@@ -13,6 +13,7 @@ export interface PortMapping {
 export interface OverrideService {
   name: string
   image?: string
+  envFile?: string
   /** Extra ports to publish. Emitted with YAML `!override` to replace the
    * user's `ports:` list (requires Docker Compose 2.24+). */
   ports?: PortMapping[]
@@ -23,6 +24,7 @@ export interface OverrideFile {
     string,
     {
       image?: string
+      env_file?: { path: string; required: boolean }[]
       labels: Record<string, string>
       restart: string
       logging: { driver: string; options: Record<string, string> }
@@ -45,6 +47,7 @@ export function dockerBuildOverride(app: string, services: OverrideService[]): O
   for (const service of services) {
     out[service.name] = {
       ...(service.image ? { image: service.image } : {}),
+      ...(service.envFile ? { env_file: [{ path: service.envFile, required: false }] } : {}),
       labels: JIB_LABELS(app),
       restart: 'unless-stopped',
       logging: LOG_OPTS,

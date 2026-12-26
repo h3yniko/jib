@@ -31,7 +31,7 @@ export async function systemdStartManagedServicesResult(
     return watcherError
   }
 
-  if (config.modules.cloudflared === true) {
+  if (config.cloudflared === true) {
     return await systemdStartManagedUnitResult(CLOUDFLARED_SERVICE, deps)
   }
   return undefined

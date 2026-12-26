@@ -77,14 +77,22 @@ void test('a broken state file and a missing service are scoped to their apps', 
   await mkdir(paths.stateDir)
   await writeFile(join(paths.stateDir, 'broken.json'), '{invalid')
   const cfg = ConfigSchema.parse({
-    config_version: 3,
+    config_version: 4,
     apps: {
-      broken: { repo: 'local' },
-      partial: { repo: 'local', services: ['backend', 'web'] },
-      ok: { repo: 'local', services: ['backend', 'backend-migrate'] },
-      implicit: { repo: 'local' },
+      broken: { repo: 'org/demo' },
+      partial: { repo: 'org/demo' },
+      ok: { repo: 'org/demo' },
+      implicit: { repo: 'org/demo' },
     },
   })
+  await writeFile(
+    join(paths.stateDir, 'partial.json'),
+    JSON.stringify({ services: ['backend', 'web'] }),
+  )
+  await writeFile(
+    join(paths.stateDir, 'ok.json'),
+    JSON.stringify({ services: ['backend', 'backend-migrate'] }),
+  )
   const rows = await statusCollectApps(cfg, paths, async () =>
     dockerParseContainerStatus([backend, migration, backend]),
   )

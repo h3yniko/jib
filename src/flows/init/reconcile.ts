@@ -15,7 +15,7 @@ export async function initReconcileOptionalModules(
   options: { check?: boolean } = {},
 ): Promise<Config | JibError> {
   if (
-    config.modules.cloudflared !== undefined ||
+    config.cloudflared !== undefined ||
     !cloudflaredInstalled(paths) ||
     !cloudflaredHasTunnelToken(paths) ||
     !(await cloudflaredReady(CLOUDFLARED_PRIMARY, undefined, 1))
@@ -25,10 +25,7 @@ export async function initReconcileOptionalModules(
 
   const next: Config = {
     ...config,
-    modules: {
-      ...config.modules,
-      cloudflared: true,
-    },
+    cloudflared: true,
   }
   if (!options.check) {
     const writeResult = await configWrite(paths.configFile, next)

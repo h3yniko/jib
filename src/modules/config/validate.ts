@@ -1,6 +1,6 @@
 import { ValidationError } from '@jib/errors'
-import { pathsIsDockerHubRepo } from '@jib/paths'
-import { type Config, CONFIG_VERSION } from './schema.ts'
+import { pathsIsExternalRepoURL } from '@jib/paths'
+import { type App, type Config, CONFIG_VERSION } from './schema.ts'
 
 const APP_NAME_RE = /^[a-z0-9][a-z0-9-]*$/
 const DOMAIN_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/
@@ -8,17 +8,8 @@ const DOMAIN_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])
 const GITHUB_SLUG_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9][A-Za-z0-9._-]*$/
 const EXTERNAL_REPO_PREFIXES = ['file://', 'http://', 'https://', 'ssh://', 'git://']
 
-/**
- * Returns an error message if `repo` is not a supported shape, else `null`.
- * Accepted: `"local"`, `""`, an absolute path, a scheme URL, `git@host:path`,
- * or an `owner/name` GitHub slug. Rejects anything containing `..` segments
- * or embedded slashes beyond the one in the GitHub slug - those would let a
- * maliciously-crafted config escape `$JIB_ROOT/repos/` via `repoPath`.
- */
+/** Supported Git remotes, including file:// URLs for Git repositories. */
 export function configValidateRepo(repo: string): string | null {
-  if (repo === '' || repo === 'local') {
-    return null
-  }
   if (repo.includes('..')) {
     return 'contains ".." path segment'
   }
@@ -26,12 +17,7 @@ export function configValidateRepo(repo: string): string | null {
     return null
   }
   if (repo.startsWith('https://hub.docker.com/')) {
-    return pathsIsDockerHubRepo(repo) ? null : 'must point to a Docker Hub repository page'
-  }
-  if (repo.startsWith('docker://') || repo.startsWith('dockerhub://')) {
-    return pathsIsDockerHubRepo(repo)
-      ? null
-      : 'must include a valid image ref after docker:// or dockerhub://'
+    return 'use image instead of a Docker Hub URL'
   }
   if (repo.startsWith('git@') && /^git@[^:\s]+:[^\s]+$/.test(repo)) {
     return null
@@ -44,7 +30,7 @@ export function configValidateRepo(repo: string): string | null {
   if (GITHUB_SLUG_RE.test(repo)) {
     return null
   }
-  return 'must be "local", "owner/name", docker://image, dockerhub://image, a Docker Hub URL, an absolute path, or a file://, http(s)://, ssh://, git://, or git@host: URL'
+  return 'must be a Git owner/name or remote URL'
 }
 
 /**
@@ -74,15 +60,35 @@ export function configParseDuration(raw: string): number | null {
   return matched === raw.length && matched > 0 ? total : null
 }
 
+/** A credential applies to one source type and registry. Validate before contacting the remote. */
+export function configValidateCredentials(cfg: Config, app: App) {
+  if (!app.credentials) {
+    return
+  }
+  const credential = cfg.credentials[app.credentials]
+  if (!Object.hasOwn(cfg.credentials, app.credentials) || !credential) {
+    return new ValidationError('Unknown credentials: ' + app.credentials)
+  }
+  if (app.image && credential.provider === 'docker') {
+    const first = app.image.split('/')[0]!
+    const registry =
+      app.image.includes('/') &&
+      (first.includes('.') || first.includes(':') || first === 'localhost')
+        ? first
+        : 'docker.io'
+    if (registry !== credential.registry) {
+      return new ValidationError('Credentials are for a different registry')
+    }
+  } else if (!app.repo || credential.provider !== 'github' || pathsIsExternalRepoURL(app.repo)) {
+    return new ValidationError('Credentials do not match the source')
+  }
+}
+
 /** Runs config-level checks that zod can't express. */
 export function configValidate(cfg: Config): ValidationError | undefined {
   const errs: string[] = []
-  if (
-    !Number.isInteger(cfg.config_version) ||
-    cfg.config_version < 1 ||
-    cfg.config_version > CONFIG_VERSION
-  ) {
-    return new ValidationError(`Unsupported config_version. Expected 1 through ${CONFIG_VERSION}.`)
+  if (cfg.config_version !== CONFIG_VERSION) {
+    return new ValidationError('Expected config_version 4.')
   }
   const hosts = new Map<string, string>()
 
@@ -90,14 +96,14 @@ export function configValidate(cfg: Config): ValidationError | undefined {
     errs.push(`poll_interval: invalid duration "${cfg.poll_interval}"`)
   }
 
-  const sourceNames = new Set(Object.keys(cfg.sources))
+  const sourceNames = new Set(Object.keys(cfg.credentials))
   for (const name of sourceNames) {
     if (!APP_NAME_RE.test(name)) {
-      errs.push(`sources '${name}': name must match [a-z0-9-]+`)
+      errs.push(`credentials '${name}': name must match [a-z0-9-]+`)
     }
-    const source = cfg.sources[name]
-    if (source?.driver === 'github' && source.type === 'app' && source.app_id === undefined) {
-      errs.push(`sources '${name}': app_id is required for driver github type app`)
+    const source = cfg.credentials[name]
+    if (source?.provider === 'github' && source.type === 'app' && source.app_id === undefined) {
+      errs.push(`credentials '${name}': app_id is required for provider github type app`)
     }
   }
 
@@ -106,17 +112,20 @@ export function configValidate(cfg: Config): ValidationError | undefined {
     if (!APP_NAME_RE.test(name)) {
       errs.push(`app '${name}': name must match [a-z0-9-]+`)
     }
-    const repoErr = configValidateRepo(app.repo)
-    if (repoErr) {
-      errs.push(`app '${name}': repo "${app.repo}" ${repoErr}`)
+    if (app.repo) {
+      const repoErr = configValidateRepo(app.repo)
+      if (repoErr) {
+        errs.push(`app '${name}': repo ${repoErr}`)
+      }
     }
-    if (app.source && app.repo !== 'local' && !sourceNames.has(app.source)) {
-      errs.push(`app '${name}': source "${app.source}" not found in sources`)
-    }
-    if (app.image && app.repo !== 'local') {
-      errs.push(`app '${name}': image-backed apps must use repo "local"`)
+    const mismatch = configValidateCredentials(cfg, app)
+    if (mismatch) {
+      errs.push(`app '${name}': ${mismatch.message}`)
     }
     for (const domain of app.domains) {
+      if (domain.host_port !== undefined) {
+        errs.push(`app '${name}': host_port is managed by Jib`)
+      }
       const owner = hosts.get(domain.host)
       if (owner) {
         errs.push(`app '${name}': hostname "${domain.host}" already assigned to '${owner}'`)
@@ -129,15 +138,10 @@ export function configValidate(cfg: Config): ValidationError | undefined {
         needsCloudflared = true
       }
     }
-    for (const health of app.health ?? []) {
-      if (!health.path.startsWith('/')) {
-        errs.push(`app '${name}': health check path must start with '/'`)
-      }
-    }
   }
 
-  if (needsCloudflared && cfg.modules.cloudflared !== true) {
-    errs.push('modules.cloudflared: must be enabled when any domain uses cloudflare-tunnel ingress')
+  if (needsCloudflared && cfg.cloudflared !== true) {
+    errs.push('cloudflared: must be enabled when any domain uses cloudflare-tunnel ingress')
   }
 
   return errs.length > 0 ? new ValidationError(errs.join('\n')) : undefined

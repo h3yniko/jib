@@ -1,4 +1,4 @@
-import type { App, Config, Source } from '@jib/config'
+import type { GitApp, App, Config, Source } from '@jib/config'
 import type { JibError } from '@jib/errors'
 import type { Logger } from '@jib/logging'
 import type { Paths } from '@jib/paths'
@@ -54,7 +54,7 @@ export interface SourceSelectOption {
 
 export interface SourceStatus {
   name: string
-  driver: string
+  provider: string
   detail: string
   hasCredential: boolean
 }
@@ -76,7 +76,7 @@ export interface SourceDriver {
   setup?: (ctx: SourceSetupContext) => Promise<string | JibError | null>
   resolve(
     cfg: Config,
-    app: App,
+    app: GitApp,
     paths: Paths,
     signal?: AbortSignal,
   ): Promise<ResolvedDriverSource | JibError>

@@ -1,5 +1,14 @@
 import { z } from 'zod'
 
+const routeList = z.array(
+  z.object({
+    host: z.string(),
+    service: z.string(),
+    port: z.number().int().positive().max(65535),
+    host_port: z.number().int().positive().max(65535),
+  }),
+)
+
 export const CURRENT_SCHEMA_VERSION = 1
 
 /**
@@ -17,6 +26,10 @@ export const AppStateSchema = z.object({
   last_deploy: z.string().default(''),
   last_deploy_status: z.string().default(''),
   last_deploy_error: z.string().default(''),
+  // Last deployed Compose model, without any resolved environment or build arguments.
+  services: z.array(z.string()).default([]),
+  routes: routeList.default([]),
+  pending_routes: routeList.optional(),
   // Derived records of successful application, never configuration inputs.
   applied: z
     .object({

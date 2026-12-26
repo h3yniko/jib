@@ -32,12 +32,12 @@ interface SetupDeps {
 }
 
 /**
- * Interactive GitHub source setup shared between `jib sources setup` and
+ * Interactive GitHub source setup shared between `jib credentials setup` and
  * auth-recovery prompts.
  */
 export async function githubSetup(ctx: SourceSetupContext): Promise<string | JibError | null> {
   const choice = await tuiPromptSelectResult<'key' | 'app' | 'skip'>({
-    message: 'Set up a git source ref? (needed for private repos)',
+    message: 'Choose GitHub credentials',
     options: [
       { value: 'key', label: 'SSH deploy key (simplest, per-repo)' },
       { value: 'app', label: 'GitHub App (recommended for orgs)' },
@@ -69,7 +69,7 @@ export async function githubSetupDeployKey(
     const addKeySource = deps.githubAddKeySource ?? githubAddKeySource
     const uiNote = deps.note ?? tuiNote
 
-    const name = await promptForString({ message: 'Source name (e.g. my-org-key)' })
+    const name = await promptForString({ message: 'Credential name (e.g. my-org-key)' })
     if (name instanceof Error) {
       return errorsToJibError(name)
     }
@@ -93,7 +93,7 @@ export async function githubSetupDeployKey(
     }
 
     const keyPaths = githubDeployKeyPaths(ctx.paths, name)
-    uiLog.success(`GitHub source "${name}" added to config`)
+    uiLog.success(`GitHub credential "${name}" added to config`)
     uiNote(
       [
         'Add this public key to your GitHub repo → Settings → Deploy Keys:',
@@ -125,7 +125,7 @@ export async function githubSetupApp(
     const write = deps.writeFile ?? writeFile
     const addAppSource = deps.githubAddAppSource ?? githubAddAppSource
 
-    const name = await promptForString({ message: 'Source name (e.g. my-org)' })
+    const name = await promptForString({ message: 'Credential name (e.g. my-org)' })
     if (name instanceof Error) {
       return errorsToJibError(name)
     }
@@ -160,7 +160,7 @@ export async function githubSetupApp(
       return errorsToJibError(writeError)
     }
 
-    uiLog.success(`source "${name}" (GitHub App ${appId}) created`)
+    uiLog.success(`credential "${name}" (GitHub App ${appId}) created`)
     return name
   } catch (error) {
     return errorsToJibError(error)

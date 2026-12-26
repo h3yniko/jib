@@ -1,12 +1,13 @@
+import { configLoadAppContext } from '@jib/config'
 import { InternalError } from '@jib/errors'
 import { pathsGetPaths } from '@jib/paths'
 import type { SourceStatus } from '@jib/sources'
 import type { CommandModule } from 'yargs'
-import type { AppStatus, ServiceStatus } from '@/flows/status/collect.ts'
+import { statusCollectApps, type AppStatus, type ServiceStatus } from '@/flows/status/collect.ts'
 import { statusCollectSnapshot, statusAppHealthy } from '@/flows/status/report.ts'
 import { machineFormatStatus, machineWarnings } from '@/modules/machine/status.ts'
-import { notificationsStatus } from '@/modules/notifications/service.ts'
-import { cmdCreateHandler } from './handler.ts'
+import { notificationsStatus, notificationsSnapshot } from '@/modules/notifications/service.ts'
+import { cmdCreateHandler, cmdJsonOptions, cmdWriteJson } from './handler.ts'
 
 /** Renders a human-readable relative time for the status screen. */
 function timeAgo(iso: string): string {
@@ -46,11 +47,11 @@ function printServices(services: ServiceStatus[]): void {
 function printSources(sources: SourceStatus[]): void {
   if (sources.length === 0) {
     printLine()
-    printLine('sources  (none)')
+    printLine('credentials  (none)')
     return
   }
   printLine()
-  printLine('sources')
+  printLine('credentials')
   for (const source of sources) {
     const warn = source.hasCredential ? '' : '  ⚠️ credential missing'
     printLine(`  ${source.name.padEnd(18)} ${source.detail}${warn}`)
@@ -95,29 +96,78 @@ function printApps(apps: AppStatus[]): void {
     }
     if (app.domains.length > 0) {
       for (const domain of app.domains) {
-        printLine(`    ingress:  ${domain.host} -> :${domain.port ?? '?'}`)
+        printLine(`    ingress:  ${domain.host} -> :${domain.host_port ?? '?'}`)
       }
     }
   })
 }
 
 const cliStatusCommand = {
-  command: 'status',
-  describe: 'Show machine resources, services, sources, apps, and notifications',
-  handler: cmdCreateHandler(statusRunCommand),
+  command: 'status [app]',
+  builder: cmdJsonOptions,
+  describe: 'Show machine resources, services, credentials, apps, and notifications',
+  handler: cmdCreateHandler<{ app?: string; json?: boolean }>(statusRunCommand),
 } satisfies CommandModule
 
 /** Collects status data and writes the text status view. */
-async function statusRunCommand() {
+function appJson(app: AppStatus) {
+  return {
+    name: app.name,
+    healthy: statusAppHealthy(app),
+    revision: app.sha,
+    last_deploy: app.lastDeploy,
+    last_deploy_status: app.lastDeployStatus,
+    services: app.containers.map((container) => ({
+      name: container.service,
+      state: container.state,
+      health: container.health ?? null,
+      completed_job: container.completedJob,
+    })),
+    domains: app.domains,
+    missing_services: app.missingServices,
+    container_error: app.containerError,
+    state_unavailable: app.stateUnavailable,
+  }
+}
+
+async function statusRunCommand(args: { app?: string; json?: boolean }) {
+  if (args.app !== undefined) {
+    const name = String(args.app)
+    const loaded = await configLoadAppContext(name)
+    if (loaded instanceof Error) {
+      return loaded
+    }
+    const { cfg, paths } = loaded
+    const apps = await statusCollectApps({ ...cfg, apps: { [name]: cfg.apps[name]! } }, paths)
+    if (args.json) {
+      return cmdWriteJson(appJson(apps[0]!))
+    }
+    printApps(apps)
+    return apps[0]!.stateUnavailable
+      ? new InternalError('Could not read deployment state for ' + name)
+      : undefined
+  }
   const ctx = { paths: pathsGetPaths() }
   const [snapshot, notifications] = await Promise.all([
     statusCollectSnapshot(ctx),
-    notificationsStatus(ctx),
+    args.json ? notificationsSnapshot(ctx) : notificationsStatus(ctx),
   ])
   if (snapshot instanceof Error) {
     return snapshot
   }
   const { machine, services, sources, apps } = snapshot
+  if (args.json) {
+    if (notifications instanceof Error) {
+      return notifications
+    }
+    return cmdWriteJson({
+      machine,
+      services,
+      credentials: sources,
+      apps: apps.map(appJson),
+      notifications,
+    })
+  }
   for (const warning of machineWarnings(machine)) {
     printLine(`⚠️ ${warning}`)
   }
@@ -128,7 +178,7 @@ async function statusRunCommand() {
   printSources(sources)
   printApps(apps)
   printLine()
-  if (!(notifications instanceof Error)) {
+  if (typeof notifications === 'string') {
     printLine(notifications)
   }
   if (apps.some((app) => app.stateUnavailable)) {

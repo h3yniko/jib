@@ -1,5 +1,3 @@
-import type { CliIssue } from '@jib/cli'
-import type { ParsedDomain } from '@jib/config'
 import { type ComposeService, dockerHasPublishedPorts, dockerInferContainerPort } from '@jib/docker'
 import { ValidationError } from '@jib/errors'
 import { addUnionScopes } from './config-entries.ts'
@@ -51,38 +49,6 @@ export function addSummarizeComposeServices(services: ComposeService[]): AddServ
   })
 }
 
-/** Assigns CLI domains to services or returns issues when multiple services exist. */
-export function addAssignCliDomainsToServices(
-  domains: ParsedDomain[],
-  serviceNames: string[],
-): { domains: ParsedDomain[]; issues: CliIssue[] } {
-  if (domains.length === 0) {
-    return { domains: [], issues: [] }
-  }
-  if (serviceNames.length <= 1) {
-    const fallback = serviceNames[0]
-    return {
-      domains: domains.map((domain) =>
-        domain.service || !fallback ? domain : { ...domain, service: fallback },
-      ),
-      issues: [],
-    }
-  }
-
-  const issues: CliIssue[] = []
-  const nextDomains = domains.map((domain, index) => {
-    if (domain.service) {
-      return domain
-    }
-    issues.push({
-      field: `domain[${index}].service`,
-      message: `compose has multiple services (${serviceNames.join(', ')}); rerun with --domain host=${domain.host},service=<${serviceNames.join('|')}>`,
-    })
-    return domain
-  })
-  return { domains: nextDomains, issues }
-}
-
 /** Deduplicates app variables and combines runtime/build usage across all services. */
 export function addDetectedConfigScopes(services: ComposeService[]): Map<string, ConfigScope> {
   const out = new Map<string, ConfigScope>()
@@ -106,7 +72,6 @@ export function addRenderPlanSummary(input: {
     host: string
     service?: string | undefined
     port?: number | undefined
-    container_port?: number | undefined
   }[]
   configEntries: ConfigEntry[]
   envFile: string
@@ -116,7 +81,10 @@ export function addRenderPlanSummary(input: {
   for (const service of input.services) {
     const hosts = input.domains
       .filter((domain) => domain.service === service.name)
-      .map((domain) => `${domain.host} → 127.0.0.1:${domain.port}:${domain.container_port}`)
+      .map(
+        (domain) =>
+          `${domain.host} → ${service.name}:${domain.port ?? service.inferredContainerPort ?? 'auto'}`,
+      )
     const exposure =
       hosts.length > 0
         ? hosts.join(', ')
@@ -125,14 +93,14 @@ export function addRenderPlanSummary(input: {
           : 'no managed route'
     lines.push(`  ${service.name}: ${exposure}`)
   }
-  for (const scope of ['runtime', 'build'] as const) {
-    const variables = input.configEntries
-      .filter((entry) => entry.scope === scope || entry.scope === 'both')
-      .map((entry) => `  ${entry.key}`)
-    lines.push(
-      `${scope} hints (${input.envFile}):`,
-      ...(variables.length > 0 ? variables : ['  none']),
-    )
+  for (const domain of input.domains) {
+    if (!domain.service) {
+      lines.push(`  ${domain.host} → active Compose service:${domain.port ?? 'auto'}`)
+    }
   }
+  lines.push(
+    'Managed environment: ' + input.envFile,
+    ...input.configEntries.map((entry) => '  ' + entry.key),
+  )
   return lines.join('\n')
 }

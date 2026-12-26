@@ -1,7 +1,12 @@
 import type { ParsedDomain } from '@jib/config'
-import type { ComposeService } from '@jib/docker'
+import { type ComposeService, dockerInferContainerPort } from '@jib/docker'
 import type { JibError } from '@jib/errors'
-import { tuiIsInteractive, tuiPromptConfirmResult, tuiPromptStringResult } from '@jib/tui'
+import {
+  tuiIsInteractive,
+  tuiPromptIntResult,
+  tuiPromptConfirmResult,
+  tuiPromptStringResult,
+} from '@jib/tui'
 import { addSplitCommaValues } from './guided.ts'
 
 /** Finishes exposure and domain prompts for all services before app configuration. */
@@ -10,7 +15,7 @@ export async function addPromptForServices(
   composeServices: ComposeService[],
   ingressDefault: string,
 ): Promise<ParsedDomain[] | JibError> {
-  const nextDomains = [...domains]
+  const nextDomains = domains.map((domain) => ({ ...domain }))
   if (!tuiIsInteractive()) {
     return nextDomains
   }
@@ -35,9 +40,6 @@ export async function addPromptForServices(
     if (hosts instanceof Error) {
       return hosts
     }
-    if (nextDomains.some((domain) => domain.service === service.name)) {
-      continue
-    }
     for (const host of addSplitCommaValues(hosts)) {
       nextDomains.push({
         host,
@@ -45,6 +47,21 @@ export async function addPromptForServices(
         ...(ingressDefault !== 'direct' ? { ingress: 'cloudflare-tunnel' as const } : {}),
       })
     }
+  }
+  for (const domain of nextDomains) {
+    const service = composeServices.find((entry) => entry.name === domain.service)
+    if (domain.port || !service || dockerInferContainerPort(service)) {
+      continue
+    }
+    const port = await tuiPromptIntResult({
+      message: `Container TCP port for ${domain.host} on ${service.name}`,
+      min: 1,
+      max: 65535,
+    })
+    if (port instanceof Error) {
+      return port
+    }
+    domain.port = port
   }
   return nextDomains
 }

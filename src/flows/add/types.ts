@@ -1,4 +1,4 @@
-import type { App, Config, Domain, HealthCheck, ParsedDomain } from '@jib/config'
+import type { App, Config, Domain, ParsedDomain } from '@jib/config'
 import type { ComposeInspection } from '@jib/docker'
 import type { Paths } from '@jib/paths'
 
@@ -6,18 +6,14 @@ export type EnvEntry = { key: string; value: string }
 
 export type ConfigScope = 'runtime' | 'build' | 'both'
 
-export interface ConfigEntry extends EnvEntry {
-  scope: ConfigScope
-}
+export type ConfigEntry = EnvEntry
 
-export interface AddInputs {
-  repo: string
+export type AddInputs = ({ repo: string; image?: never } | { image: string; repo?: never }) & {
   persistPaths: string[]
   ingressDefault: string
   composeRaw?: string[]
   parsedDomains: ParsedDomain[]
   configEntries: ConfigEntry[]
-  healthChecks: HealthCheck[]
 }
 
 export interface GuidedInputs {

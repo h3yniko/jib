@@ -10,15 +10,53 @@ This installs the `jib` CLI.
 
 ## Update
 
-**Before upgrading**, move any nonempty `pre_deploy` list to [Compose dependencies](samples/hookapp/docker-compose.yml) and remove it from Jib config. Replace `jib deploy <app>` in scripts with `jib pull <app> && jib rebuild <app>` for Git apps or `jib rebuild <app>` for images.
+**Version 4 of config.yml requires a manual migration.** The previous CLI cannot read the new file. Back up the config and app state, pause the watcher and any notification timer, and install the matching CLI and config together. `jib migrate` handles server setup. It does not convert older app definitions. Once the configuration is on version 4, use `jib update` for normal updates.
 
-```sh
-jib update
+## Configuration
+
+```yaml
+config_version: 4
+poll_interval: 5m
+credentials:
+  company:
+    provider: github
+    type: deploy-key
+apps:
+  website:
+    repo: org/website
+    credentials: company
+    domains:
+      - host: example.com
+        service: web
+  cache:
+    image: redis:alpine
 ```
 
-Check direct clients before the next container recreation. Jib now binds the backend ports it manages for nginx to `127.0.0.1` for direct and tunnel routes. Ports on services without managed mappings still follow the app's Compose files.
+Choose exactly one of `repo` (a Git repository) or `image`. A repository can specify `branch` and one or more `compose` files. An image uses a managed single-service Compose project by default. Jib passes the app environment to that container. For a domain on a generated image service, set `port` to the container’s TCP port. Only Git repositories are polled. See the [examples](samples/config.yml).
 
-Jib checks the merged Compose configuration before starting or rebuilding. Use named volumes for persistent data. Host bind mounts, ambiguous routes, missing selected services and conflicting image tags stop the operation. Legacy routes with only a host port need a matching TCP publication. Each hostname must belong to a single route.
+```sh
+jib credentials setup
+jib credentials list --json
+jib add website --repo org/website --credentials company --domain host=example.com,service=web
+jib add cache --image redis:alpine --persist /data
+jib status website --json
+jib env list website --json
+```
+
+Use `jib credentials remove <name>` to delete unused credentials and their local files. GitHub credentials use `provider: github` with `type: deploy-key` or `type: app` and a numeric `app_id`. Use the GitHub owner/name shorthand for authenticated GitHub repositories. For private images, use `provider: docker` and a matching registry hostname in `registry`. Setup stores the login in a separate access-controlled Docker configuration under the Jib secrets directory. Removing local credentials does not revoke access at the provider.
+
+Run `jib status [app]`, `jib env list [app]`, `jib credentials list`, `jib cloudflared status`, `jib notifications status`, `jib init --check` or `jib update --check` with `--json` for machine-readable output. These commands return one JSON value on stdout or an error object on stderr with a nonzero exit code. App health is reported in the payload. Environment values stay masked.
+
+### Migrating from v3
+
+- Replace `sources` and each app's `source` with `credentials`, `driver` with `provider`, and GitHub `key` with `deploy-key`. An image no longer needs `repo: local` or a branch. Move local-only projects into Git or use a container image.
+- Move `modules.cloudflared` to `cloudflared`. Use `notifications: false` to opt out, or an object with `provider: telegram`, `chat_id`, `daily_at` and `timezone`. Keep the bot token separate. Omission leaves optional setup pending.
+- Move HTTP probes into Compose `healthcheck` definitions and remove `health`. Remove `services` after checking the default Compose selection and its dependencies. Use Compose profiles for optional services. Jib runs Compose with `--wait --wait-timeout 180`. A service with a health check must become healthy. Other long-running services must be running. A completed migration must exit successfully and be declared with `condition: service_completed_successfully`.
+- Replace each domain's old `port` with its former `container_port`. Omit `port` when Compose declares exactly one distinct TCP target via `ports` or `expose`. Specify the target service when several are active. Check legacy host-only routes manually. Jib allocates loopback host ports and shares bindings for aliases targeting the same app, service and container port.
+- To preserve existing host bindings, merge `routes` (entries with `host`, `service`, `port` and `host_port`) and the active Compose `services` list into each app's existing state JSON before cutover. Preserve revision history and fingerprints. Once deployed, Jib records the active service names from the resolved Compose model for status checks.
+- Set `config_version: 4`. Verify the new CLI with `jib status --json` before starting the watcher. To roll back, restore the previous CLI, config and state together.
+
+Jib checks the merged Compose configuration before starting or rebuilding. Use named volumes for persistent data. Host bind mounts, ambiguous routes and conflicting image tags stop the operation. Each hostname must belong to a single route. Jib-managed backend ports bind to `127.0.0.1` for direct and tunnel routes on the next recreation. Ports on services without managed mappings follow the app's Compose files.
 
 ## Docker build cache
 
@@ -28,11 +66,9 @@ The migration preserves other `/etc/docker/daemon.json` settings and does **not*
 
 ## Applying configuration changes
 
-Jib reads config versions 1 through 3 and preserves unrecognized fields on compatible versions. See the [example configuration](samples/config.yml).
-
 `jib add` deploys the inspected revision. If the checkout moves, inspect it again by rerunning add. Failed registration preserves existing checkouts. Move any conflicting `.env` file aside first. Explicit `jib remove` still removes the app checkout.
 
-`jib env set` stores a literal single-line value. Use shell quoting to pass dollar signs and spaces unchanged. The add flags `--env`, `--build-arg`, and `--build-env` supply usage hints for the same managed file. Compose controls where values are used. Existing hand-written expressions remain intact when you edit a different key.
+`jib env set` stores a literal single-line value. Use shell quoting to pass dollar signs and spaces unchanged. Use repeatable `jib add --env KEY=VALUE` for both runtime and build inputs. For user-supplied Compose files, Compose controls where values are used. Existing hand-written expressions remain intact when you edit a different key.
 
 Edit `/opt/jib/config.yml`, then run `jib restart <app>` (or `jib start <app>`). Both recreate containers using current Compose and managed env inputs, run configured health checks, and reconcile nginx routes and global ingress settings. Changing a hostname removes its old route; an empty `domains` list removes all routes for the app. Missing or manually edited generated nginx files are repaired. Unchanged nginx files do not trigger a reload.
 
@@ -40,7 +76,7 @@ Edit `/opt/jib/config.yml`, then run `jib restart <app>` (or `jib start <app>`).
 
 `jib rebuild <app>` builds from the local checkout and recreates containers without syncing source. After a successful rebuild, Jib records the checked-out commit or configured image as deployed. To apply the latest source manually, run `jib pull <app> && jib rebuild <app>`.
 
-For one-off migrations, define a Compose dependency with `condition: service_completed_successfully` as shown in [the sample](samples/hookapp/docker-compose.yml). List the application service in `services` and let Compose start its dependencies.
+For one-off migrations, define a Compose dependency with `condition: service_completed_successfully` as shown in [the sample](samples/hookapp/docker-compose.yml). Compose starts dependencies in the declared order.
 
 Start and restart do not build. If resolved build inputs changed, they apply runtime and routing changes, then exit with a message requiring a rebuild. Existing installations have no recorded build baseline until their first successful build, so build-backed apps may receive that message once after upgrading.
 

@@ -3,7 +3,7 @@ import test from 'node:test'
 import { InternalError } from '@jib/errors'
 import { cloudflaredUpgrade } from '@/modules/cloudflared/upgrade.ts'
 import { packagesParseUpdates } from '@/modules/update/packages.ts'
-import { updateMaintenance } from './update.ts'
+import { updateMaintenance, updateCheck } from './update.ts'
 
 const list = `Listing...
 nginx/noble-updates,noble-security 1.24.0-2ubuntu7.23 amd64 [upgradable from: 1.24.0-2ubuntu7.22]
@@ -31,7 +31,7 @@ void test(
       managed: async () => true,
       checkJib: async () => {
         calls.push('npm')
-        return undefined
+        return { current: '1.0.3', candidate: '2.0.0' }
       },
       packagesRefresh: async () => {
         calls.push('refresh')
@@ -50,6 +50,13 @@ void test(
       packagesInstall: () => assert.fail('unexpected apt install'),
       cloudflaredUpgrade: () => assert.fail('unexpected docker pull'),
     }
+    assert.deepEqual(await updateCheck(deps), {
+      jib: { current: '1.0.3', candidate: '2.0.0' },
+      cloudflared: { current: '2026.3.0', candidate: '2026.10.2' },
+      packages: packagesParseUpdates(list),
+    })
+    assert.deepEqual(calls, ['npm', 'list'])
+    calls.length = 0
     assert.equal(await updateMaintenance({ check: true, prompt: true }, deps), undefined)
     assert.equal(await updateMaintenance({ check: false, prompt: false }, deps), undefined)
     assert.deepEqual(calls, ['npm', 'list', 'list'])

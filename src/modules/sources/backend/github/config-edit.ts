@@ -19,14 +19,17 @@ async function githubEditConfig(
 
 /** Looks up a GitHub source ref by name, returning `undefined` if absent. */
 export function githubGetSource(cfg: Config, name: string): GitHubSource | undefined {
-  const source = cfg.sources[name]
-  return source?.driver === 'github' ? source : undefined
+  const source = cfg.credentials[name]
+  return source?.provider === 'github' ? source : undefined
 }
 
 /** Validates that a source name is free before setup mutates the config. */
 export function githubValidateSourceName(cfg: Config, name: string): ValidationError | undefined {
-  return cfg.sources[name] !== undefined
-    ? new ValidationError(`source "${name}" already exists`)
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) {
+    return new ValidationError('Invalid credential name')
+  }
+  return cfg.credentials[name] !== undefined
+    ? new ValidationError(`credential "${name}" already exists`)
     : undefined
 }
 
@@ -36,7 +39,7 @@ export async function githubAddKeySource(
   name: string,
 ): Promise<undefined | JibError> {
   return githubEditConfig(configFile, (cfg) => {
-    cfg.sources[name] = { driver: 'github', type: 'key' }
+    cfg.credentials[name] = { provider: 'github', type: 'deploy-key' }
   })
 }
 
@@ -47,6 +50,6 @@ export async function githubAddAppSource(
   appId: number,
 ): Promise<undefined | JibError> {
   return githubEditConfig(configFile, (cfg) => {
-    cfg.sources[name] = { driver: 'github', type: 'app', app_id: appId }
+    cfg.credentials[name] = { provider: 'github', type: 'app', app_id: appId }
   })
 }

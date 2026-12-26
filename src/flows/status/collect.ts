@@ -21,7 +21,12 @@ export interface AppStatus {
   containerError?: string
   missingServices: string[]
   stateUnavailable: boolean
-  domains: { host: string; port?: number | undefined }[]
+  domains: {
+    host: string
+    port?: number | undefined
+    host_port?: number | undefined
+    service?: string | undefined
+  }[]
 }
 
 const WATCHER_SERVICE = 'jib-watcher'
@@ -77,14 +82,17 @@ export async function statusCollectApps(
       missingServices:
         containers instanceof Error
           ? []
-          : (app.services ?? []).filter((service) => !observed.has(service)),
+          : state.services.filter((service) => !observed.has(service)),
       name,
       sha: state.deployed_sha,
       lastDeploy: state.last_deploy,
       lastDeployStatus: state.last_deploy_status,
       containers: containers instanceof Error ? [] : containers,
       ...(containers instanceof Error ? { containerError: containers.message } : {}),
-      domains: app.domains.map((domain) => ({ host: domain.host, port: domain.port })),
+      domains: app.domains.map(({ host, service, port }) => {
+        const route = state.routes.find((item) => item.host === host)
+        return route ?? { host, service, port }
+      }),
     })
   }
   return results

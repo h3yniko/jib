@@ -21,8 +21,8 @@ export async function addChooseInitialSource(
   }
 
   const choice = await tuiPromptSelectResult({
-    message: 'Source for this app?',
-    options: [{ value: 'none', label: 'None', hint: 'Public repo or local path' }, ...options],
+    message: 'Credentials for this repository?',
+    options: [{ value: 'none', label: 'None', hint: 'Public repository' }, ...options],
   })
   if (choice instanceof Error) {
     return choice

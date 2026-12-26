@@ -1,16 +1,8 @@
 import { existsSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
-import type { App, Domain } from '@jib/config'
 import { ValidationError } from '@jib/errors'
-import { loggingCreateLogger } from '@jib/logging'
-import {
-  type ComposeService,
-  dockerHasPublishedPorts,
-  dockerInferContainerPort,
-  dockerParseComposeServices,
-} from './parse.ts'
+import { type ComposeService, dockerParseComposeServices } from './parse.ts'
 
-const FALLBACK_CONTAINER_PORT = 80
 const DEFAULT_COMPOSE_FILES = [
   'docker-compose.yml',
   'docker-compose.yaml',
@@ -51,51 +43,6 @@ export function dockerInspectComposeApp(
   return { composeFiles, services }
 }
 
-/** Resolves ingress service bindings and container ports from parsed compose files. */
-export function dockerResolveFromCompose(appCfg: App, workdir: string): App | ValidationError {
-  const inspection = dockerInspectComposeApp(workdir, appCfg.compose)
-  if (inspection instanceof Error) {
-    return inspection
-  }
-  const parsed = inspection.services
-  if (appCfg.domains.length === 0) {
-    return appCfg
-  }
-  const byName = new Map(parsed.map((service) => [service.name, service]))
-  const single = parsed.length === 1 ? parsed[0]?.name : undefined
-  const publishing = new Map<string, ComposeService>()
-
-  const nextDomains: Domain[] = []
-  for (const domain of appCfg.domains) {
-    const serviceName = domain.service ?? single
-    if (!serviceName) {
-      return new ValidationError(
-        `compose has multiple services (${parsed.map((service) => service.name).join(', ')}); specify =service in --domain for ${domain.host}`,
-      )
-    }
-    const service = byName.get(serviceName)
-    if (!service) {
-      return new ValidationError(`--domain ${domain.host}: compose has no service "${serviceName}"`)
-    }
-    if (dockerHasPublishedPorts(service)) {
-      publishing.set(service.name, service)
-    }
-    let containerPort = domain.container_port ?? dockerInferContainerPort(service)
-    if (containerPort === undefined) {
-      loggingCreateLogger('docker').warn(
-        `could not infer container port for service "${service.name}"; defaulting to ${FALLBACK_CONTAINER_PORT}`,
-      )
-      containerPort = FALLBACK_CONTAINER_PORT
-    }
-    nextDomains.push({ ...domain, service: service.name, container_port: containerPort })
-  }
-
-  if (publishing.size > 0) {
-    warnPublished(publishing, nextDomains)
-  }
-  return { ...appCfg, domains: nextDomains }
-}
-
 /** Resolves explicit compose paths or falls back to the first default compose file on disk. */
 function resolveComposeFiles(workdir: string, composeFiles: string[]): ValidationError | string[] {
   if (composeFiles.length > 0) {
@@ -112,20 +59,4 @@ function resolveComposeFiles(workdir: string, composeFiles: string[]): Validatio
     return [discovered[0] as string]
   }
   return new ValidationError('no compose file found in the repo root')
-}
-
-/** Explains when jib will replace user-declared `ports:` entries with managed ingress mappings. */
-function warnPublished(publishing: Map<string, ComposeService>, domains: Domain[]): void {
-  const log = loggingCreateLogger('docker')
-  for (const [name, service] of publishing) {
-    const original = service.ports.map((port) => JSON.stringify(port)).join(', ')
-    const replacements = domains
-      .filter((domain) => domain.service === name)
-      .map((domain) => `127.0.0.1:${domain.port}:${domain.container_port}`)
-      .join(', ')
-    log.warn(
-      `service "${name}" publishes ports in compose (${original}); jib will replace with [${replacements}] via !override at deploy time.`,
-    )
-  }
-  log.warn('consider removing `ports:` from your compose file to avoid confusion.')
 }

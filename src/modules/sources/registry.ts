@@ -18,8 +18,8 @@ export function resolveSourceDriverResult(
   cfg: Config,
   app: App,
 ): SourceDriver | NotFoundError | ValidationError {
-  const sourceName = app.source
-  const name = sourceName ? cfg.sources[sourceName]?.driver : 'github'
+  const sourceName = app.credentials
+  const name = sourceName ? cfg.credentials[sourceName]?.provider : 'github'
   if (!name) {
     return new NotFoundError(`source "${sourceName ?? 'unknown'}" not found in config`)
   }

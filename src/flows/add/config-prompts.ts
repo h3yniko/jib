@@ -5,7 +5,6 @@ import {
   tuiNote,
   tuiPromptConfirmResult,
   tuiPromptLinesResult,
-  tuiPromptSelectResult,
   tuiPromptStringOptionalResult,
 } from '@jib/tui'
 import { addScopeLabel } from './config-entries.ts'
@@ -33,30 +32,7 @@ export async function addPromptForConfig(
       ].join('\n'),
       'Detected app variables from Compose',
     )
-    const useRecommended = await tuiPromptConfirmResult({
-      message: 'Use these runtime and build hints in the summary?',
-      initialValue: true,
-    })
-    if (useRecommended instanceof Error) {
-      return useRecommended
-    }
-    for (const [key, detectedScope] of detected) {
-      const scope = useRecommended
-        ? detectedScope
-        : await tuiPromptSelectResult({
-            message: `How should the summary label ${key}?`,
-            options: [...new Set([detectedScope, 'runtime', 'build', 'both'] as const)].map(
-              (value) => ({
-                value,
-                label: addScopeLabel(value),
-                ...(value === detectedScope ? { hint: 'Recommended' } : {}),
-              }),
-            ),
-            initialValue: detectedScope,
-          })
-      if (scope instanceof Error) {
-        return scope
-      }
+    for (const [key, scope] of detected) {
       const value = await tuiPromptStringOptionalResult({
         message: `Value for ${key} (optional, leave blank to skip)`,
         placeholder: scope === 'build' ? 'https://example.com' : 'secret-or-value',
@@ -65,7 +41,7 @@ export async function addPromptForConfig(
         return value
       }
       if (value.length > 0) {
-        entries.push({ key, value, scope })
+        entries.push({ key, value })
       }
     }
   }
@@ -96,7 +72,7 @@ export async function addPromptForConfig(
       if (entry instanceof Error) {
         return entry
       }
-      entries.push({ ...entry, scope: 'runtime' })
+      entries.push(entry)
     }
   }
   return entries

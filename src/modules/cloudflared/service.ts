@@ -67,12 +67,12 @@ export async function cloudflaredEnableConfig(paths: Paths): Promise<undefined |
   if (config instanceof Error) {
     return config
   }
-  if (config.modules.cloudflared === true) {
+  if (config.cloudflared === true) {
     return undefined
   }
   return configWrite(paths.configFile, {
     ...config,
-    modules: { ...config.modules, cloudflared: true },
+    cloudflared: true,
   })
 }
 

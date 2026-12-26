@@ -21,14 +21,16 @@ async function fixture(testCtx: TestContext) {
   testCtx.after(() => rm(root, { recursive: true, force: true }))
   const paths = pathsGetPaths(root)
   const cfg = ConfigSchema.parse({
-    config_version: 3,
-    sources: {
-      app: { driver: 'github', type: 'app', app_id: 123 },
-      key: { driver: 'github', type: 'key' },
+    config_version: 4,
+    credentials: {
+      app: { provider: 'github', type: 'app', app_id: 123 },
+      key: { provider: 'github', type: 'deploy-key' },
     },
-    apps: { blog: { repo: 'owner/blog', source: 'app' } },
+    apps: { blog: { repo: 'owner/blog', credentials: 'app' } },
   })
-  return { cfg, paths, app: cfg.apps.blog!, root }
+  const app = cfg.apps.blog!
+  assert(app.repo !== undefined)
+  return { cfg, paths, app, root }
 }
 
 async function mockInstallation(testCtx: TestContext, paths: ReturnType<typeof pathsGetPaths>) {
@@ -168,11 +170,11 @@ void test('public, external and deploy-key repositories keep their authenticatio
     url: external,
     env: {},
   })
-  assert.deepEqual(await githubResolveSource(cfg, { ...app, source: undefined }, paths), {
+  assert.deepEqual(await githubResolveSource(cfg, { ...app, credentials: undefined }, paths), {
     url: 'https://github.com/owner/blog.git',
     env: {},
   })
-  const ssh = await githubResolveSource(cfg, { ...app, source: 'key' }, paths)
+  const ssh = await githubResolveSource(cfg, { ...app, credentials: 'key' }, paths)
   assert(!(ssh instanceof Error))
   assert.equal(ssh.url, 'git@github.com:owner/blog.git')
   assert(ssh.env.GIT_SSH_COMMAND)

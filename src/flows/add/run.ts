@@ -2,13 +2,12 @@ import { lstat, mkdir, writeFile, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { type App, configLoad, configWrite } from '@jib/config'
-import { type ComposeInspection, dockerOverridePath } from '@jib/docker'
+import { type ComposeInspection, dockerOverridePath, dockerRenderImageCompose } from '@jib/docker'
 import { CancelledError, ValidationError, type JibError, errorsToJibError } from '@jib/errors'
 import { pathsManagedComposePath, pathsRepoPath } from '@jib/paths'
 import { secretsRemoveApp, secretsCreateApp } from '@jib/secrets'
 import { sourcesCloneForInspection, sourcesRemoveCheckout } from '@jib/sources'
 import { type Step, txRunSteps } from '@jib/tx'
-import { addRenderDockerHubCompose } from './dockerhub.ts'
 import { addInspectCompose } from './inspect.ts'
 import { addConfirmPlan } from './plan.ts'
 import { addBuildResolvedApp, addCollectGuidedInputs } from './resolve.ts'
@@ -75,7 +74,7 @@ export async function addRun(
   }
 }
 
-const prepareRepoStep: Step<AddRunContext, string, JibError> = {
+const prepareRepoStep: Step<AddRunContext, string | undefined, JibError> = {
   name: 'repo',
   async up(ctx) {
     const { appName, paths, draftApp, cfg } = ctx.params
@@ -106,12 +105,11 @@ const prepareRepoStep: Step<AddRunContext, string, JibError> = {
         }
       }
     }
-    const inspectionCheckout = await sourcesCloneForInspection(ctx.params.cfg, ctx.params.paths, {
-      app: ctx.params.appName,
-      repo: ctx.params.inputs.repo,
-      branch: ctx.params.draftApp.branch,
-      ...(ctx.params.args.source ? { source: ctx.params.args.source } : {}),
-    })
+    const inspectionCheckout = await sourcesCloneForInspection(
+      { ...cfg, apps: { ...cfg.apps, [appName]: draftApp } },
+      paths,
+      { app: appName },
+    )
     if (inspectionCheckout instanceof Error) {
       return inspectionCheckout
     }
@@ -146,7 +144,7 @@ const inspectComposeStep: Step<AddRunContext, undefined, JibError> = {
     if (draftApp.image && !draftApp.compose?.length) {
       try {
         await mkdir(dirname(target), { recursive: true, mode: 0o750 })
-        await writeFile(target, addRenderDockerHubCompose(draftApp.image, inputs.persistPaths), {
+        await writeFile(target, dockerRenderImageCompose(draftApp.image, inputs.persistPaths), {
           flag: 'wx',
           mode: 0o640,
         })

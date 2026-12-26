@@ -1,17 +1,7 @@
 import { ValidationError } from '@jib/errors'
 import type { ConfigEntry, ConfigScope } from './types.ts'
 
-/** Returns true when a scope contributes runtime environment variables. */
-export function addIncludesRuntime(scope: ConfigScope): boolean {
-  return scope === 'runtime' || scope === 'both'
-}
-
-/** Returns true when a scope contributes docker build arguments. */
-export function addIncludesBuild(scope: ConfigScope): boolean {
-  return scope === 'build' || scope === 'both'
-}
-
-/** Merges config entries by key, upgrading compatible scopes and rejecting conflicts. */
+/** Merges config entries by key, rejecting conflicting values. */
 export function addMergeConfigEntries(entries: ConfigEntry[]): ConfigEntry[] | ValidationError {
   const merged = new Map<string, ConfigEntry>()
   for (const entry of entries) {
@@ -21,29 +11,15 @@ export function addMergeConfigEntries(entries: ConfigEntry[]): ConfigEntry[] | V
       continue
     }
     if (existing.value !== entry.value) {
-      return new ValidationError(
-        `conflicting values for "${entry.key}" - use one value across runtime/build flags`,
-      )
+      return new ValidationError(`conflicting values for "${entry.key}"`)
     }
-    merged.set(entry.key, {
-      key: entry.key,
-      value: entry.value,
-      scope: addUnionScopes(existing.scope, entry.scope),
-    })
   }
   return [...merged.values()]
 }
 
 /** Unions two scopes into the smallest scope that covers both. */
 export function addUnionScopes(left: ConfigScope, right: ConfigScope): ConfigScope {
-  if (left === right) {
-    return left
-  }
-  return addIncludesRuntime(left) || addIncludesRuntime(right)
-    ? addIncludesBuild(left) || addIncludesBuild(right)
-      ? 'both'
-      : 'runtime'
-    : 'build'
+  return left === right ? left : 'both'
 }
 
 /** Formats a scope label for interactive add-flow prompts. */

@@ -1,8 +1,8 @@
 import { chmod, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { InternalError, type ValidationError } from '@jib/errors'
+import { InternalError, ValidationError } from '@jib/errors'
 import { stringify } from 'yaml'
-import type { Config } from './schema.ts'
+import { type Config, ConfigSchema } from './schema.ts'
 import { configValidate } from './validate.ts'
 
 /** Validates `config`, serializes it to YAML, and writes it atomically by temp-file rename. */
@@ -10,14 +10,20 @@ export async function configWrite(
   filePath: string,
   config: Config,
 ): Promise<undefined | ValidationError | InternalError> {
-  const validationError = configValidate(config)
+  const parsed = ConfigSchema.safeParse(config)
+  if (!parsed.success) {
+    return new ValidationError(
+      parsed.error.issues.map((issue) => issue.path.join('.') + ': ' + issue.message).join('\n'),
+    )
+  }
+  const validationError = configValidate(parsed.data)
   if (validationError) {
     return validationError
   }
 
   let yaml: string
   try {
-    yaml = stringify(config)
+    yaml = stringify(parsed.data)
   } catch (error) {
     return new InternalError(
       `marshaling config: ${error instanceof Error ? error.message : String(error)}`,

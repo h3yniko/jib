@@ -1,4 +1,4 @@
-import type { App, Config, Source } from '@jib/config'
+import type { GitApp, Config, Source } from '@jib/config'
 import type { JibError } from '@jib/errors'
 import type { Paths } from '@jib/paths'
 import { pathsIsExternalRepoURL, pathsPathExistsResult } from '@jib/paths'
@@ -18,26 +18,26 @@ const AUTH_FAILURE_SNIPPETS = [
   'not found in config',
 ]
 
-export function githubCloneUrl(app: App, cfg: Config): string {
+export function githubCloneUrl(app: GitApp, cfg: Config): string {
   if (pathsIsExternalRepoURL(app.repo)) {
     return app.repo
   }
-  const sourceType = app.source ? cfg.sources[app.source]?.type : undefined
-  return sourceType === 'key'
+  const sourceType = app.credentials ? cfg.credentials[app.credentials]?.type : undefined
+  return sourceType === 'deploy-key'
     ? githubRemoteSshCloneUrl(app.repo)
     : githubRemoteHttpsCloneUrl(app.repo)
 }
 
 export async function githubResolveSource(
   cfg: Config,
-  app: App,
+  app: GitApp,
   paths: Paths,
   signal?: AbortSignal,
 ): Promise<ResolvedDriverSource | JibError> {
   const external = pathsIsExternalRepoURL(app.repo)
   const auth =
-    !external && app.source
-      ? await githubAuthRefresh({ cfg, paths, signal }, app.source, app)
+    !external && app.credentials
+      ? await githubAuthRefresh({ cfg, paths, signal }, app.credentials, app)
       : undefined
   if (auth instanceof Error) {
     return auth
@@ -50,7 +50,7 @@ export async function githubResolveSource(
 }
 
 function supportsGitHubRepo(repo: string): boolean {
-  return repo !== 'local' && !pathsIsExternalRepoURL(repo)
+  return !pathsIsExternalRepoURL(repo)
 }
 
 function isGitHubAuthFailure(error: unknown): boolean {
@@ -59,7 +59,9 @@ function isGitHubAuthFailure(error: unknown): boolean {
 }
 
 function describeGitHubSource(source: Source): string {
-  return source.type === 'app' ? 'GitHub App' : 'GitHub deployment key'
+  return source.provider === 'github' && source.type === 'app'
+    ? 'GitHub App'
+    : 'GitHub deployment key'
 }
 
 async function describeGitHubStatus(
@@ -68,11 +70,14 @@ async function describeGitHubStatus(
   paths: Paths,
 ): Promise<DriverSourceStatus> {
   const credentialPath =
-    source.type === 'app'
+    source.provider === 'github' && source.type === 'app'
       ? githubAuthPemPath(paths, sourceName)
       : githubDeployKeyPaths(paths, sourceName).privateKey
   return {
-    detail: source.type === 'app' ? `github app (id ${source.app_id})` : 'github deploy-key',
+    detail:
+      source.provider === 'github' && source.type === 'app'
+        ? `github app (id ${source.app_id})`
+        : 'github deploy-key',
     hasCredential: (await pathsPathExistsResult(credentialPath)) === true,
   }
 }

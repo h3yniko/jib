@@ -32,7 +32,10 @@ export async function stateLoad(stateDir: string, app: string): Promise<AppState
         `state file ${path} has schema_version ${parsed.schema_version}, max supported ${CURRENT_SCHEMA_VERSION}`,
       )
     }
-    return parsed
+    if (parsed.app && parsed.app !== app) {
+      return new InternalError('Mismatched app identity in ' + path)
+    }
+    return { ...parsed, app }
   } catch (error) {
     if (error instanceof ZodError) {
       return new InternalError(`parsing state ${path}: ${error.message}`, { cause: error })

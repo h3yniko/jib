@@ -11,15 +11,20 @@ import { pathsGetPaths, pathsRepoPath } from '@jib/paths'
 void test('CLI dispatch, failed inspection and failed build use isolated projects', async (ctx) => {
   const paths = pathsGetPaths(await mkdtemp(join(tmpdir(), 'jib-dispatch-')))
   ctx.after(() => rm(paths.root, { recursive: true, force: true }))
-  const cfg = ConfigSchema.parse({ config_version: 3, apps: { demo: { repo: 'local' } } })
+  const cfg = ConfigSchema.parse({ config_version: 4, apps: { demo: { repo: 'org/demo' } } })
   assert.equal(await configWrite(paths.configFile, cfg), undefined)
-  const repo = pathsRepoPath(paths, 'demo', 'local')
-  const local = pathsRepoPath(paths, 'existing', 'local')
+  const repo = pathsRepoPath(paths, 'demo', 'org/demo')
+  const local = pathsRepoPath(paths, 'existing', 'org/existing')
   await mkdir(repo, { recursive: true })
   await mkdir(local, { recursive: true })
+  await mkdir(join(local, '.git'))
   await writeFile(join(local, 'keep'), 'original')
   const base = 'services:\n  web:\n    build: .\n'
-  await writeFile(join(repo, 'docker-compose.yml'), base)
+  // The optional profile is not active in the merged model returned by Compose.
+  await writeFile(
+    join(repo, 'docker-compose.yml'),
+    base + '  tools:\n    image: alpine\n    profiles: [tools]\n',
+  )
   const trace = join(paths.root, 'trace')
   await writeFile(
     join(paths.root, 'docker'),
@@ -33,7 +38,11 @@ esac
 `,
     { mode: 0o700 },
   )
-  await writeFile(join(paths.root, 'git'), '#!/bin/sh\necho fake-head\n', { mode: 0o700 })
+  await writeFile(
+    join(paths.root, 'git'),
+    '#!/bin/sh\necho aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa HEAD\n',
+    { mode: 0o700 },
+  )
   await writeFile(join(paths.root, 'sudo'), '#!/bin/sh\nexit 1\n', { mode: 0o700 })
   const run = (...args: string[]) =>
     spawnSync(process.execPath, ['--import', 'tsx', 'src/main.ts', ...args], {
@@ -43,7 +52,7 @@ esac
     })
   for (const args of [
     ['cloudflared', 'typo'],
-    ['sources', 'setup'],
+    ['credentials', 'setup'],
     ['ingress', 'typo', '--max-body-size', '33m'],
   ]) {
     const result = run(...args)
@@ -59,7 +68,7 @@ esac
     assert.equal(result.status, 0, result.stderr)
     assert.match(result.stdout, /exec web echo --debug 007/)
   }
-  const add = () => run('add', 'existing', '--repo', 'local', '--env', 'SETTING=value')
+  const add = () => run('add', 'existing', '--repo', 'org/existing', '--env', 'SETTING=value')
   const inspection = add()
   assert.notEqual(inspection.status, 0)
   assert.match(inspection.stderr, /compose/i)

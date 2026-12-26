@@ -63,7 +63,7 @@ export async function notificationsSyncSchedule(
       )
       await writeFile(
         timerPath,
-        `[Unit]\nDescription=Jib daily notification schedule\n\n[Timer]\nOnCalendar=*-*-* ${config.dailyAt}:00 ${config.timezone}\nPersistent=false\nAccuracySec=1s\n\n[Install]\nWantedBy=timers.target\n`,
+        `[Unit]\nDescription=Jib daily notification schedule\n\n[Timer]\nOnCalendar=*-*-* ${config.daily_at}:00 ${config.timezone}\nPersistent=false\nAccuracySec=1s\n\n[Install]\nWantedBy=timers.target\n`,
         { mode: 0o644 },
       )
     } else {

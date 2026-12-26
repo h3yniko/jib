@@ -16,7 +16,7 @@ export async function statusCollectSnapshot(ctx: { paths: Paths }) {
   }
   const [machine, services, sources, apps] = await Promise.all([
     machineCollectStatus(ctx),
-    statusCollectServices(cfg.modules.cloudflared === true),
+    statusCollectServices(cfg.cloudflared === true),
     sourcesCollectStatuses(cfg, ctx.paths),
     statusCollectApps(cfg, ctx.paths),
   ])
@@ -33,7 +33,9 @@ export function statusAppHealthy(app: AppStatus) {
     app.containers.every(
       (container) =>
         container.completedJob ||
-        (container.state === 'running' && !/unhealthy|health: starting/i.test(container.status)),
+        (container.state === 'running' &&
+          (!container.health || container.health === 'healthy') &&
+          !/unhealthy|health: starting/i.test(container.status)),
     )
   )
 }
@@ -73,7 +75,7 @@ export async function statusCreateDailyReport(ctx: { paths: Paths }, timezone: s
       (service) => `${service.active ? '✅' : '⚠️'} ${service.name} — ${service.status}`,
     ),
     '',
-    'Sources',
+    'Credentials',
     ...sources.map(
       (source) =>
         `${source.hasCredential ? '✅' : '⚠️'} ${source.name} — credentials ${source.hasCredential ? 'present' : 'missing'}`,

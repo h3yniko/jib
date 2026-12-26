@@ -32,8 +32,8 @@ export async function notificationsRunSetup(
     return cfg
   }
   const existing = cfg.notifications || {
-    chatId: '',
-    dailyAt: '09:00',
+    chat_id: '',
+    daily_at: '09:00',
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   }
   const stored = await notificationsReadToken(ctx)
@@ -43,7 +43,7 @@ export async function notificationsRunSetup(
   const canPrompt = cliCanPrompt()
   if (!canPrompt) {
     const missing = [
-      ...(!(args.chatId ?? existing.chatId)
+      ...(!(args.chatId ?? existing.chat_id)
         ? [{ field: '--chat-id', message: 'provide a Telegram channel or chat ID' }]
         : []),
       ...(!args.botTokenFile && !stored
@@ -78,14 +78,15 @@ export async function notificationsRunSetup(
     token = value.trim() || undefined
   }
   const input: NotificationsConfig = {
-    chatId: args.chatId ?? existing.chatId,
-    dailyAt: args.at ?? existing.dailyAt,
+    provider: 'telegram',
+    chat_id: args.chatId ?? existing.chat_id,
+    daily_at: args.at ?? existing.daily_at,
     timezone: args.timezone ?? existing.timezone,
   }
   if (canPrompt) {
     for (const [key, supplied, message] of [
-      ['chatId', args.chatId, 'Telegram chat ID (add the bot with permission to post)'],
-      ['dailyAt', args.at, 'Daily status time (HH:mm)'],
+      ['chat_id', args.chatId, 'Telegram chat ID (add the bot with permission to post)'],
+      ['daily_at', args.at, 'Daily status time (HH:mm)'],
       ['timezone', args.timezone, 'Timezone (IANA name)'],
     ] as const) {
       if (supplied !== undefined) {
@@ -98,7 +99,7 @@ export async function notificationsRunSetup(
       input[key] = value.trim()
     }
     const save = await tuiPromptConfirmResult({
-      message: `Send a test and save notifications for ${input.chatId}? Daily status: ${input.dailyAt} ${input.timezone}`,
+      message: `Send a test and save notifications for ${input.chat_id}? Daily status: ${input.daily_at} ${input.timezone}`,
       initialValue: true,
     })
     if (save instanceof Error || !save) {
@@ -113,7 +114,7 @@ export async function notificationsRunSetup(
     return result
   }
   tuiLog.success(
-    `Notifications on · Telegram ${result.chatId} · daily at ${result.dailyAt} ${result.timezone}, plus deployment outcomes`,
+    `Notifications on · Telegram ${result.chat_id} · daily at ${result.daily_at} ${result.timezone}, plus deployment outcomes`,
   )
   return undefined
 }

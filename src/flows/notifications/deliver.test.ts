@@ -16,8 +16,8 @@ void test('daily preparation retries on the same day but an uncertain dispatch s
   await mkdir(paths.stateDir)
   const marker = join(paths.stateDir, 'notifications-date')
   const cfg = ConfigSchema.parse({
-    config_version: 3,
-    notifications: { chatId: '123', dailyAt: '11:00', timezone: 'UTC' },
+    config_version: 4,
+    notifications: { provider: 'telegram', chat_id: '123', daily_at: '11:00', timezone: 'UTC' },
   })
   assert.equal(await configWrite(paths.configFile, cfg), undefined)
   assert.equal(await notificationsWriteToken({ paths }, 'synthetic'), undefined)

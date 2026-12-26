@@ -19,7 +19,7 @@ import { cloudflaredRunSetupResult } from './setup.ts'
 void test('a token left after failed setup remains reusable without implying installation', async (testCtx) => {
   const paths = pathsGetPaths(await mkdtemp(join(tmpdir(), 'jib-tunnel-')))
   testCtx.after(() => rm(paths.root, { recursive: true, force: true }))
-  const cfg = ConfigSchema.parse({ config_version: 3 })
+  const cfg = ConfigSchema.parse({ config_version: 4 })
   const failure = await cloudflaredRunSetupResult(paths, {
     promptPassword: async () => 'synthetic',
     enableService: async () => new InternalError('unit failed'),
@@ -27,13 +27,13 @@ void test('a token left after failed setup remains reusable without implying ins
   assert(failure instanceof Error)
   assert.equal(cloudflaredReadToken(paths), 'synthetic')
   assert.equal(await initReconcileOptionalModules(cfg, paths), cfg)
-  cfg.modules.cloudflared = true
+  cfg.cloudflared = true
   assert.equal(cloudflaredReadStatus(cfg, paths).configured, false)
   assert.deepEqual(
     initPendingOptionalModules(cfg, paths).map((mod) => mod.manifest.name),
     ['cloudflared'],
   )
-  cfg.modules.cloudflared = false
+  cfg.cloudflared = false
   assert.deepEqual(initPendingOptionalModules(cfg, paths), [])
   const result = await cloudflaredRunSetupResult(paths, {
     promptConfirm: async () => false,

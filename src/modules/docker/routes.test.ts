@@ -17,8 +17,7 @@ void test('override preparation propagates filesystem failures', async (testCtx)
     (await dockerSyncOverride(
       paths,
       'blog',
-      AppSchema.parse({ repo: 'local', compose: ['compose.yml'] }),
-      root,
+      AppSchema.parse({ repo: 'org/demo', compose: ['compose.yml'] }),
     )) instanceof Error,
   )
 })
@@ -32,8 +31,8 @@ void test('managed image overrides update the tag and preserve the generated vol
   const base =
     'services:\n  app:\n    image: redis:6\n    volumes: [cache:/data]\nvolumes:\n  cache: {}\n'
   await writeFile(file, base)
-  const cfg = AppSchema.parse({ repo: 'local', image: 'redis:7', compose: [file] })
-  assert.equal(await dockerSyncOverride(paths, 'cache', cfg, root), undefined)
+  const cfg = AppSchema.parse({ image: 'redis:7', compose: [file] })
+  assert.equal(await dockerSyncOverride(paths, 'cache', cfg), undefined)
   assert.match(await readFile(join(paths.overridesDir, 'cache.yml'), 'utf8'), /image: redis:7/)
   assert.equal(await readFile(file, 'utf8'), base)
 })

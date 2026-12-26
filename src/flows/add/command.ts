@@ -1,6 +1,6 @@
 import { CliError } from '@jib/cli'
 import { configLoad, configLoadContext } from '@jib/config'
-import { CancelledError, RollbackError } from '@jib/errors'
+import { CancelledError, RollbackError, ValidationError } from '@jib/errors'
 import { sourcesPreflightSelection } from '@jib/sources'
 import { deployRun } from '../deploy/run.ts'
 import { addBuildDraftApp } from './app.ts'
@@ -18,7 +18,7 @@ import { addRunSequence } from './sequence.ts'
 
 export type AddCommandArgs = Parameters<typeof addGatherInputs>[0] & {
   app?: string
-  source?: string
+  credentials?: string
   branch?: string
 }
 
@@ -28,24 +28,7 @@ export async function addRunCommand(args: AddCommandArgs) {
   if (loaded instanceof Error) {
     return loaded
   }
-  const { cfg, paths, appName, source, inputs } = loaded
-  const preflight = await sourcesPreflightSelection(
-    { cfg, paths },
-    {
-      app: appName,
-      repo: inputs.repo,
-      source: source.value,
-      branch: typeof args.branch === 'string' ? args.branch : undefined,
-    },
-  )
-  if (preflight instanceof Error) {
-    return preflight
-  }
-
-  const flowArgs: { source?: string; branch?: string } = {
-    branch: preflight.branch,
-    ...(preflight.source ? { source: preflight.source } : {}),
-  }
+  const { preflight, flowArgs, paths, appName, inputs } = loaded
   const inspection = addCreateInspectionObserver()
   let attemptedUp = false
   const interrupt = addTrapInterrupt()
@@ -135,11 +118,13 @@ async function prepareCommandInputs(args: AddCommandArgs) {
   if (appName instanceof Error) {
     return appName
   }
-  const source = await addChooseInitialSource(
-    cfg,
-    paths,
-    typeof args.source === 'string' ? args.source : undefined,
-  )
+  const inputs = await addGatherInputs(args)
+  if (inputs instanceof Error) {
+    return inputs
+  }
+  const source = inputs.image
+    ? { created: false, value: args.credentials }
+    : await addChooseInitialSource(cfg, paths, args.credentials)
   if (source instanceof Error) {
     return source
   }
@@ -150,9 +135,28 @@ async function prepareCommandInputs(args: AddCommandArgs) {
     }
     cfg = reloaded
   }
-  const inputs = await addGatherInputs(args)
-  if (inputs instanceof Error) {
-    return inputs
+  if (inputs.image && args.branch !== undefined) {
+    return new ValidationError('--branch requires --repo')
   }
-  return { cfg, paths, appName, source, inputs }
+  const preflight =
+    inputs.image !== undefined
+      ? { cfg, source: source.value, branch: 'main' }
+      : await sourcesPreflightSelection(
+          { cfg, paths },
+          {
+            app: appName,
+            repo: inputs.repo,
+            source: source.value,
+            branch: typeof args.branch === 'string' ? args.branch : undefined,
+          },
+        )
+  if (preflight instanceof Error) {
+    return preflight
+  }
+
+  const flowArgs: { source?: string; branch?: string } = {
+    branch: preflight.branch,
+    ...(preflight.source ? { source: preflight.source } : {}),
+  }
+  return { preflight, flowArgs, paths, appName, inputs }
 }

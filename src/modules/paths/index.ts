@@ -8,4 +8,3 @@ export {
   pathsEnsureCredsDirResult,
   pathsPathExistsResult,
 } from './paths.ts'
-export { pathsDockerHubImage, pathsIsDockerHubRepo } from './dockerhub.ts'

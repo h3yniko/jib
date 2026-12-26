@@ -18,7 +18,7 @@ export function cloudflaredInstalled(paths: Paths, unit = CLOUDFLARED_UNIT_PATH)
 
 /** Configuration is independent of live connectivity. */
 export function cloudflaredReadStatus(config: Config, paths: Paths): CloudflaredStatus {
-  const enabled = config.modules.cloudflared === true
+  const enabled = config.cloudflared === true
   const hasToken = cloudflaredHasTunnelToken(paths)
   const installed = cloudflaredInstalled(paths)
   return { installed, configured: installed && enabled && hasToken, enabled, hasToken }

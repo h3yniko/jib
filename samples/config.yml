@@ -1,4 +1,4 @@
-config_version: 3
+config_version: 4
 
 apps:
   # FE + BE + DB with persistent volume
@@ -6,61 +6,38 @@ apps:
     repo: org/fullstack
     branch: main
     compose: docker-compose.yml
-    health:
-      - path: /health
-        port: 3000
     domains:
       - host: example.com
         service: web
-        container_port: 80
-        port: 8080
       - host: api.example.com
         service: api
-        container_port: 3000
-        port: 3000
 
   # Background worker that polls the fullstack API
   worker:
     repo: org/worker
     branch: main
     compose: docker-compose.yml
-    health:
-      - path: /health
-        port: 4000
     domains:
       - host: worker.example.com
         service: worker
-        container_port: 4000
-        port: 4000
 
   # App with secrets injected via .env symlink
   secretapp:
     repo: org/secretapp
     branch: main
     compose: docker-compose.yml
-    health:
-      - path: /health
-        port: 6000
     domains:
       - host: secret.example.com
         service: app
-        container_port: 6000
-        port: 6000
 
   # App with a Compose migration dependency
   hookapp:
     repo: org/hookapp
     branch: main
     compose: docker-compose.yml
-    services: [app]
-    health:
-      - path: /
-        port: 7000
     domains:
       - host: hook.example.com
         service: app
-        container_port: 7000
-        port: 7000
 
   # App using compose overlay (base + prod)
   multicompose:
@@ -69,25 +46,18 @@ apps:
     compose:
       - docker-compose.yml
       - docker-compose.prod.yml
-    health:
-      - path: /
-        port: 9000
     domains:
       - host: multi.example.com
         service: app
-        container_port: 9000
-        port: 9000
 
   # App whose compose can read build-time values from secrets/buildargapp/.env
   buildargapp:
     repo: org/buildargapp
     branch: main
     compose: docker-compose.yml
-    health:
-      - path: /
-        port: 9100
     domains:
       - host: build.example.com
         service: app
-        container_port: 9100
-        port: 9100
+
+  cache:
+    image: redis:alpine

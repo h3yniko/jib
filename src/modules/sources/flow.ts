@@ -38,7 +38,7 @@ export async function sourcesSetupRef(ctx: {
   }
   if (!tuiIsInteractive()) {
     return new ValidationError(
-      'missing source setup selection; rerun with interactive prompts enabled',
+      'missing credential setup selection; rerun with interactive prompts enabled',
     )
   }
   const choice = await tuiPromptSelectResult({
@@ -99,9 +99,9 @@ async function recover(
   }
   const choice = await tuiPromptSelectResult({
     message:
-      'Repo access failed. Choose an existing source or set up a new one, then retry the clone.',
+      'Repo access failed. Choose existing credentials or set up a new one, then retry the clone.',
     options: sourcesBuildChoices(cfg),
-    ...(source && cfg.sources[source] ? { initialValue: `existing:${source}` } : {}),
+    ...(source && cfg.credentials[source] ? { initialValue: `existing:${source}` } : {}),
   })
   if (choice instanceof Error) {
     return choice
@@ -114,7 +114,7 @@ async function recover(
     return created
   }
   if (!created) {
-    return new CancelledError('source setup did not complete; add cancelled')
+    return new CancelledError('credential setup did not complete; add cancelled')
   }
   const confirmed = await tuiPromptConfirmResult({
     message: `After finishing setup for "${created}", retry the clone now?`,

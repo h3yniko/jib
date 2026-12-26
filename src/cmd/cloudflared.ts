@@ -13,7 +13,7 @@ import { pathsGetPaths } from '@jib/paths'
 import { tuiIsInteractive } from '@jib/tui'
 import type { CommandModule } from 'yargs'
 import { cloudflaredRunSetupResult } from '@/flows/cloudflared/setup.ts'
-import { cmdCreateHandler } from './handler.ts'
+import { cmdCreateHandler, cmdJsonOptions, cmdWriteJson } from './handler.ts'
 
 const cliCloudflaredCommand = {
   command: 'cloudflared',
@@ -27,8 +27,9 @@ const cliCloudflaredCommand = {
       })
       .command({
         command: 'status',
+        builder: cmdJsonOptions,
         describe: 'Show Cloudflare Tunnel status',
-        handler: cmdCreateHandler(cloudflaredStatusRunCommand),
+        handler: cmdCreateHandler<{ json?: boolean }>(cloudflaredStatusRunCommand),
       })
       .demandCommand(1),
   handler: () => undefined,
@@ -70,17 +71,26 @@ async function cloudflaredSetupRunCommand() {
 }
 
 /** Reads Cloudflare Tunnel status and writes the text status view. */
-async function cloudflaredStatusRunCommand() {
+async function cloudflaredStatusRunCommand(args: { json?: boolean }) {
   const paths = pathsGetPaths()
   const config = await configLoad(paths.configFile)
   if (config instanceof Error) {
     return config
   }
   const status = cloudflaredReadStatus(config, paths)
+  const ready = status.installed && (await cloudflaredReady(CLOUDFLARED_PRIMARY, undefined, 1))
+  if (args.json) {
+    return cmdWriteJson({
+      configured: status.configured,
+      installed: status.installed,
+      ready,
+      enabled: status.enabled,
+      token_present: status.hasToken,
+    })
+  }
   process.stdout.write(
     status.configured ? 'cloudflare tunnel: configured\n' : 'cloudflare tunnel: not configured\n',
   )
-  const ready = status.installed && (await cloudflaredReady(CLOUDFLARED_PRIMARY, undefined, 1))
   process.stdout.write(
     `  installed: ${status.installed ? 'yes' : 'no'}\n  ready: ${ready ? 'yes' : 'unverified'}\n`,
   )

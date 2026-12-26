@@ -6,9 +6,8 @@ export const GROUP = 'jib'
 export const DOCKER_GROUP = 'docker'
 export const SUDOERS_PATH = '/etc/sudoers.d/jib'
 
-export const MINIMAL_CONFIG = `config_version: 3
+export const MINIMAL_CONFIG = `config_version: 4
 poll_interval: 5m
-modules: {}
 apps: {}
 `
 

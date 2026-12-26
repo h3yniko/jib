@@ -14,13 +14,13 @@ void test('rebuild records and notifies the local revision without syncing or gu
   testCtx.after(() => rm(root, { recursive: true, force: true }))
   const paths = pathsGetPaths(root)
   const cfg = ConfigSchema.parse({
-    config_version: 3,
-    apps: { blog: { repo: 'owner/blog' }, cache: { repo: 'local', image: 'redis:latest' } },
+    config_version: 4,
+    apps: { blog: { repo: 'owner/blog' }, cache: { image: 'redis:latest' } },
   })
   assert.equal(await configWrite(paths.configFile, cfg), undefined)
   const checkout = pathsRepoPath(paths, 'blog', 'owner/blog')
   await mkdir(checkout, { recursive: true })
-  await mkdir(pathsRepoPath(paths, 'cache', 'local'), { recursive: true })
+  await mkdir(pathsRepoPath(paths, 'cache'), { recursive: true })
   const notifications: [string, boolean][] = []
   let fail = false
   const build = (app: string) =>

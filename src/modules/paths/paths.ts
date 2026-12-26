@@ -59,13 +59,13 @@ export function pathsIsExternalRepoURL(repo: string): boolean {
 }
 
 /**
- * On-disk path for an app's git checkout. Local repos land under
- * `repos/local/<app>`, external URLs under `repos/external/<app>`, and
+ * On-disk path for an app's git checkout. Image workdirs land under
+ * `repos/images/<app>`, external URLs under `repos/external/<app>`, and
  * GitHub `owner/name` repos under `repos/github/<owner>/<name>`.
  */
-export function pathsRepoPath(paths: Paths, app: string, repo: string): string {
-  if (repo === '' || repo === 'local') {
-    return join(paths.reposDir, 'local', app)
+export function pathsRepoPath(paths: Paths, app: string, repo?: string): string {
+  if (!repo) {
+    return join(paths.reposDir, 'images', app)
   }
   if (pathsIsExternalRepoURL(repo)) {
     return join(paths.reposDir, 'external', app)

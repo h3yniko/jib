@@ -14,7 +14,7 @@ void test('pull locks the checkout and syncs the requested ref without marking i
   testCtx.after(() => rm(root, { recursive: true, force: true }))
   const ctx = {
     paths: pathsGetPaths(root),
-    cfg: ConfigSchema.parse({ config_version: 3, apps: { blog: { repo: 'owner/blog' } } }),
+    cfg: ConfigSchema.parse({ config_version: 4, apps: { blog: { repo: 'owner/blog' } } }),
   }
   assert.equal(await configWrite(ctx.paths.configFile, ctx.cfg), undefined)
   const before = { ...stateEmpty('blog'), deployed_sha: 'old', last_auto_attempted_sha: 'failed' }
@@ -56,7 +56,7 @@ void test('pull leaves existing files intact when Git cannot verify a checkout',
   testCtx.after(() => rm(root, { recursive: true, force: true }))
   const ctx = {
     paths: pathsGetPaths(root),
-    cfg: ConfigSchema.parse({ config_version: 3, apps: { blog: { repo: '/missing/test-repo' } } }),
+    cfg: ConfigSchema.parse({ config_version: 4, apps: { blog: { repo: '/missing/test-repo' } } }),
   }
   assert.equal(await configWrite(ctx.paths.configFile, ctx.cfg), undefined)
   const dir = pathsRepoPath(ctx.paths, 'blog', '/missing/test-repo')
@@ -75,8 +75,8 @@ void test('image-backed apps reject Git pull without trying to sync', async (tes
   const ctx = {
     paths: pathsGetPaths(root),
     cfg: ConfigSchema.parse({
-      config_version: 3,
-      apps: { cache: { repo: 'local', image: 'redis:latest' } },
+      config_version: 4,
+      apps: { cache: { image: 'redis:latest' } },
     }),
   }
   assert.equal(await configWrite(ctx.paths.configFile, ctx.cfg), undefined)

@@ -1,8 +1,6 @@
 import { configLoadContext } from '@jib/config'
-import { InternalError, type JibError, NotFoundError, ValidationError } from '@jib/errors'
-import { pathsRepoPath } from '@jib/paths'
+import { InternalError, type JibError, ValidationError } from '@jib/errors'
 import { dockerComposeFor } from './compose-for.ts'
-import { dockerInspectComposeApp } from './resolve.ts'
 
 /** Shared arg parsing and service resolution for `jib exec` and `jib run`. */
 export interface ExecParts {
@@ -49,28 +47,23 @@ async function resolveShell(parts: ExecParts) {
     return loaded
   }
   const { cfg, paths } = loaded
-  const appCfg = cfg.apps[parts.app]
-  if (!appCfg) {
-    return new NotFoundError(`app "${parts.app}" not found in config`)
-  }
-  let service = parts.service
-  if (!service) {
-    const dir = pathsRepoPath(paths, parts.app, appCfg.repo)
-    const inspection = dockerInspectComposeApp(dir, appCfg.compose)
-    if (inspection instanceof Error) {
-      return inspection
-    }
-    const services = inspection.services
-    if (services.length > 1) {
-      return new ValidationError(
-        `app "${parts.app}" has multiple services (${services.map((entry) => entry.name).join(', ')}); specify one explicitly`,
-      )
-    }
-    service = services[0]?.name ?? ''
-  }
   const compose = dockerComposeFor(cfg, paths, parts.app)
   if (compose instanceof Error) {
     return compose
   }
-  return { compose, service }
+  if (parts.service) {
+    return { compose, service: parts.service }
+  }
+  const model = await compose.resolvedConfig()
+  if (model instanceof Error) {
+    return model
+  }
+  const services =
+    model.services && typeof model.services === 'object' ? Object.keys(model.services) : []
+  if (services.length !== 1) {
+    return new ValidationError(
+      `app "${parts.app}" has ${services.length} active services (${services.join(', ')}); specify one explicitly`,
+    )
+  }
+  return { compose, service: services[0]! }
 }

@@ -22,7 +22,7 @@ export function addRenderResult(app: string, result: AddFlowResult, deploy: Depl
   const ingress =
     finalApp.domains.length > 0
       ? finalApp.domains
-          .map((domain) => `${domain.host} -> 127.0.0.1:${domain.port}`)
+          .map((domain) => `${domain.host} -> ${domain.service ?? 'app'}:${domain.port ?? 'auto'}`)
           .join('\n    ')
       : 'none'
   consola.box(

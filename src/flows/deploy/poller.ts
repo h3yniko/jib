@@ -25,7 +25,7 @@ export async function watcherPollApp(
 ): Promise<JibError | undefined> {
   const { cfg, paths } = ctx
   const app = cfg.apps[appName]
-  if (ctx.signal?.aborted || !app || !app.repo || app.repo === 'local') {
+  if (ctx.signal?.aborted || !app || !app.repo) {
     return
   }
   try {

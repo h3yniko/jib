@@ -15,7 +15,7 @@ async function fixture(testCtx: TestContext) {
   const root = await mkdtemp(join(tmpdir(), 'jib-watcher-'))
   testCtx.after(() => rm(root, { recursive: true, force: true }))
   const ctx = {
-    cfg: ConfigSchema.parse({ config_version: 3, apps: { blog: { repo: 'owner/blog' } } }),
+    cfg: ConfigSchema.parse({ config_version: 4, apps: { blog: { repo: 'owner/blog' } } }),
     paths: pathsGetPaths(root),
   }
   assert.equal(await configWrite(ctx.paths.configFile, ctx.cfg), undefined)

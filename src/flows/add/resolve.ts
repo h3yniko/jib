@@ -1,10 +1,9 @@
 import { cloudflaredReadStatus } from '@jib-module/cloudflared'
-import { type App, type Config, type Domain, configAssignPorts } from '@jib/config'
-import { type ComposeInspection, dockerResolveFromCompose } from '@jib/docker'
+import { type App, type Config, type Domain } from '@jib/config'
+import type { ComposeInspection } from '@jib/docker'
 import { type JibError, ValidationError } from '@jib/errors'
-import { pathsDockerHubImage } from '@jib/paths'
 import type { Paths } from '@jib/paths'
-import { addParseApp } from './app.ts'
+import { addBuildDraftApp } from './app.ts'
 import { addMergeConfigEntries } from './config-entries.ts'
 import { addPromptForConfig } from './config-prompts.ts'
 import { addCollectDomains } from './domains.ts'
@@ -42,30 +41,22 @@ export async function addBuildResolvedApp(
   input: AddResolveInput,
 ): Promise<App | JibError> {
   const { cfg, paths } = ctx
-  const { appName, workdir, args, inputs, inspection, guided } = input
+  const { args, inputs, inspection, guided } = input
   const capabilityError = validateTunnelReadiness(cfg, paths, guided.domains)
   if (capabilityError) {
     return capabilityError
   }
-  const domains = await configAssignPorts(cfg, appName, guided.domains)
-  if (domains instanceof Error) {
-    return domains
-  }
-  const image = pathsDockerHubImage(inputs.repo)
-  const parsedApp = addParseApp({
-    repo: image ? 'local' : inputs.repo,
-    ...(image ? { image } : {}),
-    branch: args.branch ?? 'main',
-    domains,
-    services: inspection.services.map((service) => service.name),
-    compose: inspection.composeFiles,
-    ...(args.source ? { source: args.source } : {}),
-    ...(inputs.healthChecks.length > 0 ? { health: inputs.healthChecks } : {}),
-  })
+  const parsedApp = addBuildDraftApp(args, inputs)
   if (parsedApp instanceof Error) {
     return parsedApp
   }
-  return dockerResolveFromCompose(parsedApp, workdir)
+  // Port inference requires Compose interpolation and the managed env, both available at reconciliation.
+  const needsFiles = !parsedApp.image || inputs.composeRaw || inputs.persistPaths.length
+  return {
+    ...parsedApp,
+    ...(needsFiles ? { compose: inspection.composeFiles } : {}),
+    domains: guided.domains,
+  }
 }
 
 /** Ensures tunnel routes have both desired module enablement and a managed token. */

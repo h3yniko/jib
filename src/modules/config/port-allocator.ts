@@ -1,49 +1,18 @@
 import net from 'node:net'
 import { InternalError } from '@jib/errors'
 
-/**
- * Minimal structural shape the allocator needs from a parsed jib config.
- * Declared locally so the allocator can live inside `@jib/config` without
- * tying itself to the full parsed config type. Any `Config` from `@jib/config`
- * is structurally assignable.
- */
-export interface PortAllocatorConfig {
-  apps: Record<string, { domains: ReadonlyArray<{ port?: number | undefined }> }>
-}
-
-export interface AllocatePortOpts {
-  config: PortAllocatorConfig
-  /** Inclusive lower/upper bound of the managed port range. */
-  range?: [number, number]
-  /**
-   * When true, also probe the chosen port via `net.createServer().listen()`
-   * on the loopback interface and skip any port that's already bound by a
-   * non-jib process. Opt-in because it's async I/O and not every caller
-   * needs host-level guarantees.
-   */
-  probeHost?: boolean
-}
-
 const DEFAULT_RANGE: [number, number] = [20000, 29999]
 
-/**
- * Picks the lowest free host port in the managed range for a new app domain.
- *
- * "Free" means: not currently referenced by any `domain.port` in the config
- * (including ports users manually set outside the range - we still respect
- * them) and, if `probeHost` is set, not bound by any host process.
- *
- * Ports outside the managed range are never *handed out*, but they are
- * tracked so the allocator never hands out a duplicate.
- */
-export async function configAllocatePort(opts: AllocatePortOpts): Promise<number | InternalError> {
-  const [lo, hi] = opts.range ?? DEFAULT_RANGE
-  const used = configCollectUsedPorts(opts.config)
+/** Reserve the first loopback port absent from both deployment state and the host. */
+export async function configAllocatePort(
+  used: ReadonlySet<number>,
+): Promise<number | InternalError> {
+  const [lo, hi] = DEFAULT_RANGE
   for (let port = lo; port <= hi; port++) {
     if (used.has(port)) {
       continue
     }
-    if (opts.probeHost && !(await configIsPortFree(port))) {
+    if (!(await configIsPortFree(port))) {
       continue
     }
     return port
@@ -51,18 +20,6 @@ export async function configAllocatePort(opts: AllocatePortOpts): Promise<number
   return new InternalError(
     `no free port in managed range ${lo}-${hi}: all ${hi - lo + 1} ports in use`,
   )
-}
-
-function configCollectUsedPorts(config: PortAllocatorConfig): Set<number> {
-  const used = new Set<number>()
-  for (const app of Object.values(config.apps)) {
-    for (const domain of app.domains) {
-      if (typeof domain.port === 'number') {
-        used.add(domain.port)
-      }
-    }
-  }
-  return used
 }
 
 /**

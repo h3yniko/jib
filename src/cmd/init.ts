@@ -8,23 +8,27 @@ import { initReconcileOptionalModules } from '@/flows/init/reconcile.ts'
 import { initPendingOptionalModules } from '@/flows/init/registry.ts'
 import { notificationsOfferSetup } from '@/modules/notifications/setup.ts'
 import { hasBootstrapState } from '../migrations/service.ts'
-import { cmdCreateHandler } from './handler.ts'
+import { cmdCreateHandler, cmdJsonOptions, cmdWriteJson } from './handler.ts'
 import { cmdRunMigrations } from './migrate.ts'
 
 const cliInitCommand = {
   command: 'init',
   describe: 'Initialize the server and configure optional modules',
   builder: {
+    ...cmdJsonOptions,
     check: {
       type: 'boolean',
       description: 'Print pending optional module setup without making changes',
     },
   },
   handler: cmdCreateHandler(initRunCommand),
-} satisfies CommandModule<Record<string, unknown>, { check?: boolean }>
+} satisfies CommandModule<Record<string, unknown>, { check?: boolean; json?: boolean }>
 
 /** Runs optional module setup and displays its outcome. */
-async function initRunCommand(args: ArgumentsCamelCase<{ check?: boolean }>) {
+async function initRunCommand(args: ArgumentsCamelCase<{ check?: boolean; json?: boolean }>) {
+  if (args.json && !args.check) {
+    return new CliError('invalid_arguments', 'Use --json with init --check')
+  }
   const paths = pathsGetPaths()
   if (args.check) {
     const linuxError = cliCheckLinuxHost('init')
@@ -42,7 +46,9 @@ async function initRunCommand(args: ArgumentsCamelCase<{ check?: boolean }>) {
       return result
     }
   }
-  tuiIntro('jib init')
+  if (!args.json) {
+    tuiIntro('jib init')
+  }
 
   const loaded = await configLoad(paths.configFile)
   if (loaded instanceof Error) {
@@ -60,6 +66,9 @@ async function initRunCommand(args: ArgumentsCamelCase<{ check?: boolean }>) {
       ...unseen.map((mod) => mod.manifest.name),
       ...(notificationsPending ? ['notifications'] : []),
     ]
+    if (args.json) {
+      return cmdWriteJson({ pending })
+    }
     if (pending.length === 0) {
       tuiNote('No optional modules are waiting for setup.', 'Optional modules')
       tuiOutro('nothing to do')
@@ -82,16 +91,14 @@ async function initRunCommand(args: ArgumentsCamelCase<{ check?: boolean }>) {
   if (!cliCanPrompt()) {
     return cliCreateMissingInputError('missing optional module choices for jib init', [
       ...unseen.map((mod) => ({
-        field: `modules.${mod.manifest.name}`,
-        message:
-          'set this module to true or false in config, or rerun with interactive prompts enabled',
+        field: mod.manifest.name,
+        message: 'set true or false in config, or rerun interactively',
       })),
       ...(notificationsPending
         ? [
             {
               field: 'notifications',
-              message:
-                'run sudo jib notifications setup, set notifications: false to skip, or rerun interactively',
+              message: 'run sudo jib notifications setup or set notifications: false',
             },
           ]
         : []),

@@ -2,12 +2,16 @@ import { cliCheckLinuxHost, cliCheckRootHost } from '@jib/cli'
 import { pathsGetPaths } from '@jib/paths'
 import type { CommandModule } from 'yargs'
 import { notificationsDeliver } from '@/flows/notifications/deliver.ts'
-import { notificationsRemove, notificationsStatus } from '@/modules/notifications/service.ts'
+import {
+  notificationsRemove,
+  notificationsStatus,
+  notificationsSnapshot,
+} from '@/modules/notifications/service.ts'
 import {
   notificationsRunSetup,
   type NotificationsSetupArgs,
 } from '@/modules/notifications/setup.ts'
-import { cmdCreateHandler } from './handler.ts'
+import { cmdCreateHandler, cmdJsonOptions, cmdWriteJson } from './handler.ts'
 
 const notificationsCommand = {
   command: 'notifications',
@@ -29,8 +33,15 @@ const notificationsCommand = {
       })
       .command({
         command: 'status',
+        builder: cmdJsonOptions,
         describe: 'Show notification settings and daily timer status',
-        handler: cmdCreateHandler(() => notificationsRunCommand('status')),
+        handler: cmdCreateHandler<{ json?: boolean }>(async (args) => {
+          if (!args.json) {
+            return notificationsRunCommand('status')
+          }
+          const data = await notificationsSnapshot({ paths: pathsGetPaths() })
+          return data instanceof Error ? data : cmdWriteJson(data)
+        }),
       })
       .command({
         command: 'test',

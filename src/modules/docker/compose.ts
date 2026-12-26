@@ -6,6 +6,7 @@ export interface ComposeConfig {
   app: string
   dir: string
   files: string[]
+  credentialsDir?: string
   projectDirectory?: string
   envFile?: string
   override?: string
@@ -14,7 +15,7 @@ export interface ComposeConfig {
 }
 
 export interface UpOptions {
-  services?: string[]
+  wait?: boolean
   noBuild?: boolean
   quiet?: boolean
 }
@@ -36,7 +37,7 @@ export interface DockerCompose {
     service?: string,
     opts?: { follow?: boolean; tail?: number },
   ): Promise<InternalError | undefined>
-  resolvedConfig(): Promise<Record<string, unknown> | InternalError>
+  resolvedConfig(includeOverride?: boolean): Promise<Record<string, unknown> | InternalError>
 }
 
 /** Shared project-name mapping for Compose execution and status queries. */
@@ -49,7 +50,12 @@ export function dockerCreateCompose(cfg: ComposeConfig): DockerCompose {
   const runner = cfg.exec ?? dockerRealExec
 
   function baseArgs(includeOverride = true): string[] {
-    const args = ['compose', '-p', dockerProjectName(cfg.app)]
+    const args = [
+      ...(cfg.credentialsDir ? ['--config', cfg.credentialsDir] : []),
+      'compose',
+      '-p',
+      dockerProjectName(cfg.app),
+    ]
     if (cfg.projectDirectory) {
       args.push('--project-directory', cfg.projectDirectory)
     }
@@ -81,7 +87,7 @@ export function dockerCreateCompose(cfg: ComposeConfig): DockerCompose {
         '--force-recreate',
         '--remove-orphans',
         ...(opts.noBuild ? ['--no-build'] : []),
-        ...(opts.services ?? []),
+        ...(opts.wait ? ['--wait', '--wait-timeout', '180'] : []),
       ]
       return runResult(cfg, runner, args, opts.quiet ? { capture: true } : {})
     },
@@ -109,10 +115,10 @@ export function dockerCreateCompose(cfg: ComposeConfig): DockerCompose {
       }
       return runResult(cfg, runner, args)
     },
-    resolvedConfig() {
+    resolvedConfig(includeOverride = true) {
       return resolveComposeConfig(cfg, runner, [
         'docker',
-        ...baseArgs(),
+        ...baseArgs(includeOverride),
         'config',
         '--format',
         'json',

@@ -12,9 +12,9 @@ import { addRun } from './run.ts'
 void test('cancellation cleans generated files and only the newly created checkout', async (ctx) => {
   const paths = pathsGetPaths(await mkdtemp(join(tmpdir(), 'jib-add-')))
   ctx.after(() => rm(paths.root, { recursive: true, force: true }))
-  const cfg = ConfigSchema.parse({ config_version: 3 })
+  const cfg = ConfigSchema.parse({ config_version: 4 })
   assert.equal(await configWrite(paths.configFile, cfg), undefined)
-  const repo = pathsRepoPath(paths, 'demo', 'local')
+  const repo = pathsRepoPath(paths, 'demo')
   for (const existing of [false, true]) {
     if (existing) {
       await mkdir(repo, { recursive: true })
@@ -28,15 +28,14 @@ void test('cancellation cleans generated files and only the newly created checko
         signal,
         configFile: paths.configFile,
         appName: 'demo',
-        draftApp: { repo: 'local', image: 'redis:7', branch: 'main', domains: [] },
+        draftApp: { image: 'redis:7', domains: [] },
         args: {},
         inputs: {
-          repo: 'docker://redis:7',
+          image: 'redis:7',
           ingressDefault: 'direct',
           persistPaths: [],
           parsedDomains: [],
           configEntries: [],
-          healthChecks: [],
         },
       },
       {

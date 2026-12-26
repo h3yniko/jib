@@ -39,7 +39,7 @@ export async function notificationsConfigure(
     }
     const test = await telegramSend(
       { token },
-      parsed.data.chatId,
+      parsed.data.chat_id,
       `Jib · ${hostname()}\nNotification setup: Telegram delivery works.`,
     )
     if (test) {
@@ -96,15 +96,34 @@ export async function notificationsRemove(ctx: NotificationsContext) {
   })
 }
 
-export async function notificationsStatus(ctx: NotificationsContext) {
+export async function notificationsSnapshot(ctx: NotificationsContext) {
   const cfg = await configLoad(ctx.paths.configFile)
   if (cfg instanceof Error) {
     return cfg
   }
   if (!cfg.notifications) {
+    return { enabled: false as const }
+  }
+  const { chat_id, daily_at, timezone } = cfg.notifications
+  const token = await notificationsReadToken(ctx)
+  return {
+    enabled: true as const,
+    provider: 'telegram',
+    chat_id,
+    daily_at,
+    timezone,
+    timer: await notificationsReadSchedule(),
+    token_present: !(token instanceof Error) && !!token,
+  }
+}
+export async function notificationsStatus(ctx: NotificationsContext) {
+  const info = await notificationsSnapshot(ctx)
+  if (info instanceof Error) {
+    return info
+  }
+  if (!info.enabled) {
     return 'notifications: off · configure with sudo jib notifications setup'
   }
-  const { chatId, dailyAt, timezone } = cfg.notifications
-  const token = await notificationsReadToken(ctx)
-  return `notifications: on · Telegram ${chatId}\n  Daily server status: ${dailyAt} ${timezone}\n  Deployments: success and failure\n  Timer: ${await notificationsReadSchedule()}${token instanceof Error || !token ? '\n  ⚠️ Bot token unavailable; rerun setup' : ''}`
+  const { chat_id, daily_at, timezone } = info
+  return `notifications: on · Telegram ${chat_id}\n  Daily server status: ${daily_at} ${timezone}\n  Deployments: success and failure\n  Timer: ${info.timer}${!info.token_present ? '\n  ⚠️ Bot token unavailable; rerun setup' : ''}`
 }

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import {
+  CliError,
   type CliRuntime,
   type InteractiveMode,
   cliInteractiveModes,
@@ -12,8 +13,9 @@ import { hideBin } from 'yargs/helpers'
 import pkg from '../package.json' with { type: 'json' }
 import addCommand from './cmd/add.ts'
 import cloudflaredCommand from './cmd/cloudflared.ts'
+import credentialsCommand from './cmd/credentials.ts'
 import envCommands from './cmd/env.ts'
-import { cmdExitError } from './cmd/handler.ts'
+import { cmdExitError, cmdJsonRequested } from './cmd/handler.ts'
 import ingressCommand from './cmd/ingress.ts'
 import initCommand from './cmd/init.ts'
 import lifecycleCommands from './cmd/lifecycle.ts'
@@ -23,7 +25,6 @@ import notificationsCommand from './cmd/notifications.ts'
 import pullCommand from './cmd/pull.ts'
 import removeCommand from './cmd/remove.ts'
 import shellCommands from './cmd/shell.ts'
-import sourcesCommand from './cmd/sources.ts'
 import statusCommand from './cmd/status.ts'
 import updateCommand from './cmd/update.ts'
 import watchCommand from './cmd/watch.ts'
@@ -42,7 +43,7 @@ const cliCommands = [
   statusCommand,
   updateCommand,
   watchCommand,
-  sourcesCommand,
+  credentialsCommand,
   ...envCommands,
   cloudflaredCommand,
   notificationsCommand,
@@ -103,6 +104,11 @@ function createCliParser(rawArgs: string[], runtime: CliRuntime): Argv {
     }, true)
     .help()
     .version(pkg.version)
+  if (cmdJsonRequested()) {
+    parser.fail((message, error) =>
+      cmdExitError(error ?? new CliError('invalid_arguments', message)),
+    )
+  }
   parser.command(
     '$0',
     false,

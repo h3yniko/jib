@@ -17,7 +17,7 @@ async function fixture(testCtx: TestContext) {
   const root = await mkdtemp(join(tmpdir(), 'jib-remove-'))
   testCtx.after(() => rm(root, { recursive: true, force: true }))
   const paths = pathsGetPaths(root)
-  const cfg = ConfigSchema.parse({ config_version: 3, apps: { blog: { repo: 'owner/blog' } } })
+  const cfg = ConfigSchema.parse({ config_version: 4, apps: { blog: { repo: 'owner/blog' } } })
   assert.equal(await configWrite(paths.configFile, cfg), undefined)
   const repo = pathsRepoPath(paths, 'blog', 'owner/blog')
   const secrets = join(paths.secretsDir, 'blog')

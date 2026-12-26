@@ -10,9 +10,27 @@ function writeCliText(stream: NodeJS.WriteStream, value: string): void {
   stream.write(text.endsWith('\n') ? text : `${text}\n`)
 }
 
+export const cmdJsonOptions = {
+  json: { type: 'boolean', description: 'Print machine-readable JSON' },
+} as const
+export function cmdWriteJson(value: unknown) {
+  process.stdout.write(JSON.stringify(value) + '\n')
+}
+
+export function cmdJsonRequested() {
+  const argv = process.argv.slice(2)
+  return argv
+    .slice(0, argv.indexOf('--') < 0 ? argv.length : argv.indexOf('--'))
+    .some((arg) => arg === '--json' || arg === '--json=true')
+}
+
 /** Renders a CLI error and exits with the normalized exit code. */
 export function cmdExitError(error: unknown): never {
   const normalized = cliNormalizeError(error)
+  if (cmdJsonRequested()) {
+    process.stderr.write(JSON.stringify({ error: normalized }) + '\n')
+    process.exit(normalized.exitCode)
+  }
   writeCliText(process.stderr, normalized.message)
   for (const issue of normalized.issues ?? []) {
     writeCliText(process.stderr, `${issue.field}: ${issue.message}`)

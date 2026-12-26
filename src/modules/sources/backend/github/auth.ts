@@ -28,7 +28,7 @@ export async function githubAuthRefresh(
   if (!source) {
     return new NotFoundError(`source "${sourceName}" not found in config`)
   }
-  if (source.type === 'key') {
+  if (source.type === 'deploy-key') {
     return { sshKeyPath: githubDeployKeyPaths(paths, sourceName).privateKey }
   }
   if (!source.app_id) {
@@ -44,7 +44,7 @@ export async function githubAuthRefresh(
     return new InternalError(`read ${pemPath}: ${message}`, { cause: error })
   }
 
-  const org = app.repo.split('/')[0] ?? ''
+  const org = app.repo?.split('/')[0] ?? ''
   if (!org) {
     return new ValidationError(`invalid repo "${app.repo}"`)
   }

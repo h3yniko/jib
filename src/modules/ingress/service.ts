@@ -13,7 +13,7 @@ export function ingressBuildClaim(app: string, appCfg: App): IngressClaim | Vali
   }
   const domains: IngressClaim['domains'] = []
   for (const domain of appCfg.domains) {
-    const port = getIngressPort(app, domain.host, domain.port)
+    const port = getIngressPort(app, domain.host, domain.host_port)
     if (port instanceof Error) {
       return port
     }

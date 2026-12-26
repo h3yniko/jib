@@ -1,24 +1,22 @@
 import { cliCreateMissingInputError } from '@jib/cli'
 import {
   type App,
-  type HealthCheck,
+  ImageRefSchema,
   type ParsedDomain,
   configParseDomain,
-  configParseHealth,
   configToArray,
   configValidateRepo,
 } from '@jib/config'
 import { type JibError, ValidationError } from '@jib/errors'
-import { tuiIsInteractive, tuiPromptStringResult } from '@jib/tui'
+import {
+  tuiIsInteractive,
+  tuiPromptSelectResult,
+  tuiPromptStringOptionalResult,
+  tuiPromptStringResult,
+} from '@jib/tui'
 import { addMergeConfigEntries } from './config-entries.ts'
 import { addParseEnvEntry, addSplitCommaValues } from './guided.ts'
-import {
-  addNormalizeRepo,
-  addRepoPrompt,
-  addResolvePersistPaths,
-  addResolveRepoBackend,
-} from './repo.ts'
-import type { AddInputs, ConfigEntry, ConfigScope } from './types.ts'
+import type { AddInputs, ConfigEntry } from './types.ts'
 
 const APP_NAME_RE = /^[a-z0-9][a-z0-9-]*$/
 
@@ -57,64 +55,56 @@ export async function addGatherInputs(args: {
   compose?: string
   domain?: string | string[]
   env?: string | string[]
-  'build-arg'?: string | string[]
-  'build-env'?: string | string[]
-  health?: string | string[]
+  image?: string
   persist?: string | string[]
-  backend?: string
 }): Promise<AddInputs | JibError> {
-  const backend = await addResolveRepoBackend(args.backend, args.repo)
-  if (backend instanceof Error) {
-    return backend
+  const source = await chooseSource(args)
+  if (source instanceof Error) {
+    return source
   }
-  let repo = args.repo
-  if (!repo) {
-    if (!tuiIsInteractive()) {
-      return cliCreateMissingInputError('missing required input for jib add', [
-        { field: 'repo', message: 'provide --repo or rerun with interactive prompts enabled' },
-      ])
-    }
-    const prompted = await tuiPromptStringResult(addRepoPrompt(backend))
-    if (prompted instanceof Error) {
-      return prompted
-    }
-    repo = prompted
-  }
-  repo = addNormalizeRepo(repo, backend)
-  const repoErr = configValidateRepo(repo)
-  if (repoErr) {
-    return new ValidationError(`--repo "${repo}" ${repoErr}`)
-  }
+  const { image } = source
   const ingressDefault = args.ingress ?? 'direct'
   const composeRaw = args.compose ? addSplitCommaValues(args.compose) : undefined
-  const persistPaths = await addResolvePersistPaths(repo, configToArray(args.persist))
-  if (persistPaths instanceof Error) {
-    return persistPaths
+  let persistPaths = configToArray(args.persist).flatMap(addSplitCommaValues)
+  if (persistPaths.length && (!image || composeRaw)) {
+    return new ValidationError('--persist requires --image without --compose')
+  }
+  if (image && !composeRaw && !persistPaths.length && tuiIsInteractive()) {
+    const raw = await tuiPromptStringOptionalResult({
+      message: 'Persistent paths (comma-separated, blank for none)',
+      placeholder: '/data',
+    })
+    if (raw instanceof Error) {
+      return raw
+    }
+    persistPaths = addSplitCommaValues(raw)
+  }
+  if (persistPaths.some((path) => !/^\/[\w./-]+$/.test(path))) {
+    return new ValidationError('Expected absolute container paths in --persist')
   }
   const parsedDomains = parseDomains(configToArray(args.domain), ingressDefault)
   if (parsedDomains instanceof Error) {
     return parsedDomains
   }
-  const healthChecks = parseChecks(configToArray(args.health))
-  if (healthChecks instanceof Error) {
-    return healthChecks
+  const entries: ConfigEntry[] = []
+  for (const pair of configToArray(args.env)) {
+    const entry = addParseEnvEntry(pair)
+    if (entry instanceof Error) {
+      return new ValidationError('invalid --env input, expected KEY=VALUE')
+    }
+    entries.push(entry)
   }
-  const configEntries = parseConfigEntries(
-    configToArray(args.env),
-    configToArray(args['build-arg']),
-    configToArray(args['build-env']),
-  )
+  const configEntries = addMergeConfigEntries(entries)
   if (configEntries instanceof Error) {
     return configEntries
   }
   return {
-    repo,
+    ...source,
     persistPaths,
     ingressDefault,
     ...(composeRaw ? { composeRaw } : {}),
     parsedDomains,
     configEntries,
-    healthChecks,
   }
 }
 
@@ -133,60 +123,59 @@ function parseDomains(
   return parsed
 }
 
-function parseChecks(rawHealth: string[]): HealthCheck[] | ValidationError {
-  const parsed: HealthCheck[] = []
-  for (const entry of rawHealth.flatMap((value) => value.split(','))) {
-    const result = configParseHealth(entry)
-    if (result instanceof Error) {
-      return new ValidationError(result.message)
+async function chooseSource(args: {
+  image?: string
+  repo?: string
+}): Promise<{ image: string; repo?: never } | { repo: string; image?: never } | JibError> {
+  let { repo, image } = args
+  if (repo !== undefined && image !== undefined) {
+    return new ValidationError('Choose either --repo or --image')
+  }
+  if (!repo && !image) {
+    if (!tuiIsInteractive()) {
+      return cliCreateMissingInputError('missing app source', [
+        { field: 'source', message: 'provide --repo or --image' },
+      ])
     }
-    parsed.push(result)
-  }
-  return parsed
-}
-
-function parseConfigEntries(
-  runtime: string[],
-  build: string[],
-  both: string[],
-): ConfigEntry[] | ValidationError {
-  const runtimeEntries = parseScopedEntries(runtime, 'runtime')
-  if (runtimeEntries instanceof Error) {
-    return runtimeEntries
-  }
-  const buildEntries = parseScopedEntries(build, 'build')
-  if (buildEntries instanceof Error) {
-    return buildEntries
-  }
-  const bothEntries = parseScopedEntries(both, 'both')
-  if (bothEntries instanceof Error) {
-    return bothEntries
-  }
-  return addMergeConfigEntries([...runtimeEntries, ...buildEntries, ...bothEntries])
-}
-
-function parseScopedEntries(
-  rawEntries: string[],
-  scope: ConfigScope,
-): ConfigEntry[] | ValidationError {
-  const entries: ConfigEntry[] = []
-  for (const pair of rawEntries) {
-    const entry = addParseEnvEntry(pair)
-    if (entry instanceof Error) {
-      return new ValidationError(`invalid ${flagForScope(scope)} input, expected KEY=VALUE`)
+    const kind = await tuiPromptSelectResult({
+      message: 'Deploy from',
+      options: [
+        { value: 'repo', label: 'Git repository' },
+        { value: 'image', label: 'Docker image' },
+      ],
+    })
+    if (kind instanceof Error) {
+      return kind
     }
-    entries.push({ ...entry, scope })
+    const value = await tuiPromptStringResult({
+      message: kind === 'repo' ? 'Git owner/name or URL' : 'Container image',
+    })
+    if (value instanceof Error) {
+      return value
+    }
+    if (kind === 'repo') {
+      repo = value
+    } else {
+      image = value
+    }
   }
-  return entries
-}
-
-function flagForScope(scope: ConfigScope): string {
-  switch (scope) {
-    case 'runtime':
-      return '--env'
-    case 'build':
-      return '--build-arg'
-    case 'both':
-      return '--build-env'
+  if (image !== undefined) {
+    if (!ImageRefSchema.safeParse(image).success) {
+      return new ValidationError('Invalid --image reference')
+    }
+    return { image }
+  } else {
+    if (!repo) {
+      return new ValidationError('Expected a Git repository')
+    }
+    const github = repo.match(
+      /^(?:https:\/\/github\.com\/|git@github\.com:)([^/]+\/[^/]+?)(?:\.git)?\/?$/,
+    )
+    repo = github?.[1] ?? repo
+    const error = configValidateRepo(repo)
+    if (error) {
+      return new ValidationError('--repo ' + error)
+    }
   }
+  return { repo }
 }

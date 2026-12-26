@@ -29,7 +29,7 @@ export function reconcileDesiredState(
   return {
     build: fingerprint(builds),
     hasBuild: Object.keys(builds).length > 0,
-    runtime: fingerprint({ model, services: appCfg.services ?? [], health: appCfg.health ?? [] }),
+    runtime: fingerprint(model),
     ingress: fingerprint({ claim, global: ctx.cfg.ingress ?? {} }),
   }
 }

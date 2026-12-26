@@ -7,6 +7,7 @@ export interface DockerContainerStatus {
   service: string
   state: string
   status: string
+  health?: string | undefined
   completedJob: boolean
 }
 
@@ -45,6 +46,7 @@ export function dockerParseContainerStatus(rows: unknown): DockerContainerStatus
         Service: z.string(),
         State: z.string(),
         Status: z.string(),
+        Health: z.string().nullish(),
         ExitCode: z.number().int().optional(),
         Labels: z.union([z.string(), z.record(z.string())]).nullish(),
       }),
@@ -76,6 +78,7 @@ export function dockerParseContainerStatus(rows: unknown): DockerContainerStatus
     service: row.Service,
     state: row.State,
     status: row.Status,
+    health: row.Health || /\((?:health: )?(starting|healthy|unhealthy)\)/.exec(row.Status)?.[1],
     completedJob: row.State === 'exited' && row.ExitCode === 0 && jobs.has(row.Service),
   }))
 }

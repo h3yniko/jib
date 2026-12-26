@@ -18,19 +18,22 @@ const exampleModel = {
   services: {
     web: {
       image: 'blog',
-      ports: [{ published: '8080', target: 80 }],
+      ports: [{ published: '8080', target: 80, host_ip: '127.0.0.1' }],
       environment: { URL: 'hexnickk.sh' },
     },
   },
+}
+async function fixtureRoutes(_ctx: unknown, app: import('@jib/config').App) {
+  return { ...app, domains: app.domains.map((domain) => ({ ...domain, host_port: 8080 })) }
 }
 async function fixture(testCtx: TestContext) {
   const root = await mkdtemp(join(tmpdir(), 'jib-reconcile-'))
   testCtx.after(() => rm(root, { recursive: true, force: true }))
   const ctx = {
     cfg: ConfigSchema.parse({
-      config_version: 3,
+      config_version: 4,
       apps: {
-        blog: { repo: 'local', domains: [{ host: 'hexnickk.sh', port: 8080 }] },
+        blog: { repo: 'org/demo', domains: [{ host: 'hexnickk.sh', port: 80, service: 'web' }] },
       },
     }),
     paths: pathsGetPaths(root),
@@ -42,7 +45,6 @@ async function fixture(testCtx: TestContext) {
   let nginxFails = false
   let upFails = false
   let buildFails = false
-  let healthFails = false
   const exec = async (args: string[]) => {
     calls.push(args)
     if (args.includes('reload')) {
@@ -74,7 +76,7 @@ async function fixture(testCtx: TestContext) {
     composeFor: () => compose,
     load: stateLoad,
     save: stateSave,
-    checkHealth: async () => [{ endpoint: 'http://127.0.0.1:8080/', ok: !healthFails }],
+    routes: fixtureRoutes,
     applyIngress: (context: typeof ctx, app: string) =>
       ingressApplyApp(context, app, {
         applyGlobal: (paths: typeof ctx.paths, cfg: typeof ctx.cfg) =>
@@ -115,9 +117,6 @@ async function fixture(testCtx: TestContext) {
     },
     failBuild: () => {
       buildFails = true
-    },
-    failHealth: () => {
-      healthFails = true
     },
   }
 }
@@ -189,7 +188,7 @@ void test('build input changes stay pending after restart and clear only after s
   model.services = {
     web: {
       image: 'blog',
-      ports: [{ published: '8080', target: 80 }],
+      ports: [{ published: '8080', target: 80, host_ip: '127.0.0.1' }],
       build: { context: '/blog', args: { URL: 'hexnickk.sh' } },
     },
   }
@@ -200,7 +199,7 @@ void test('build input changes stay pending after restart and clear only after s
   model.services = {
     web: {
       image: 'blog',
-      ports: [{ published: '8080', target: 80 }],
+      ports: [{ published: '8080', target: 80, host_ip: '127.0.0.1' }],
       build: { context: '/blog', args: { URL: 'niko.page' } },
     },
   }
@@ -216,14 +215,15 @@ void test('container, health, build, and state failures do not mark failed stage
   fixtureData.failUp()
   assert((await fixtureData.run()) instanceof InternalError)
   assert.deepEqual((await fixtureData.load()).applied, {})
-  const health = await fixture(testCtx)
-  health.ctx.cfg.apps.blog!.health = [{ port: 8080, path: '/' }]
-  health.failHealth()
-  assert((await health.run()) instanceof InternalError)
-  assert.deepEqual((await health.load()).applied, {})
+  assert(
+    fixtureData.calls.some((args) => args.includes('--wait') && args.includes('--wait-timeout')),
+  )
   const build = await fixture(testCtx)
   ;(build.model as Record<string, unknown>).services = {
-    web: { ports: [{ published: '8080', target: 80 }], build: { context: '/blog' } },
+    web: {
+      ports: [{ published: '8080', target: 80, host_ip: '127.0.0.1' }],
+      build: { context: '/blog' },
+    },
   }
   build.failBuild()
   assert((await build.run(true)) instanceof InternalError)
@@ -253,7 +253,7 @@ void test('global config changes reconcile and restore previous contents on vali
 })
 
 void test('desired state is deterministic and keeps runtime env separate from build args', () => {
-  const cfg = ConfigSchema.parse({ config_version: 3, apps: { blog: { repo: 'local' } } })
+  const cfg = ConfigSchema.parse({ config_version: 4, apps: { blog: { repo: 'org/demo' } } })
   const app = cfg.apps.blog!
   const first = reconcileDesiredState({ cfg }, 'blog', app, {
     services: {
@@ -317,7 +317,7 @@ async function nginxIncludedRoutes(nginxDir: string): Promise<string[]> {
 }
 
 void test('failed build, up or health leaves the previous route and state untouched', async (testCtx) => {
-  for (const fail of ['failBuild', 'failUp', 'failHealth'] as const) {
+  for (const fail of ['failBuild', 'failUp'] as const) {
     const data = await fixture(testCtx)
     assert.equal(await data.run(true), undefined)
     const path = join(data.ctx.paths.nginxDir, 'blog', 'hexnickk.sh.conf')
@@ -325,7 +325,6 @@ void test('failed build, up or health leaves the previous route and state untouc
     const before = await data.load()
     data.calls.length = 0
     data.ctx.cfg.apps.blog!.domains[0]!.host = 'other.example'
-    data.ctx.cfg.apps.blog!.health = [{ port: 8080, path: '/health' }]
     Object.assign(data.model.services.web, { build: { context: '/blog' } })
     data[fail]()
     assert((await data.run(true)) instanceof InternalError)
@@ -353,6 +352,8 @@ void test('failed reload restores the previous app directory after nginx validat
 void test('global edits, app changes and removal serialize nginx and reject stale settings', async (testCtx) => {
   const { ctx } = await fixture(testCtx)
   const { paths, cfg } = ctx
+  const runtime = structuredClone(ctx)
+  runtime.cfg.apps.blog!.domains[0]!.host_port = 8080
   const dir = join(paths.locksDir, 'ingress')
   const exec = async () => {
     const nested = await stateAcquireLock(dir, 'global', { blocking: false })
@@ -367,11 +368,11 @@ void test('global edits, app changes and removal serialize nginx and reject stal
     ingressCreateNginxOperator({ nginxDir: paths.nginxDir, exec, certExists: async () => false })
   const ops = { createOperator, applyGlobal: () => ingressApplyNginxConfigLocked(paths, cfg, exec) }
   assert.equal(await configWrite(paths.configFile, cfg), undefined)
-  assert.equal(await ingressApplyApp(ctx, 'blog', ops), undefined)
+  assert.equal(await ingressApplyApp(runtime, 'blog', ops), undefined)
   const changed = { ...cfg, ingress: { max_body_size: '20m' } }
   assert.equal(await configWrite(paths.configFile, changed), undefined)
   assert.equal(await ingressApplyNginxConfig(paths, changed, exec), undefined)
-  const stale = await ingressApplyApp(ctx, 'blog', ops)
+  const stale = await ingressApplyApp(runtime, 'blog', ops)
   assert.match(stale?.message ?? '', /settings changed/)
   assert.match(await readFile(join(paths.nginxDir, '00-jib-ingress.conf'), 'utf8'), /20m/)
   assert.equal(await ingressRelease(paths, 'blog', undefined, createOperator), undefined)

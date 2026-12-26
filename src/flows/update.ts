@@ -14,8 +14,7 @@ async function checkJib() {
     })
     const latest = response.ok && ((await response.json()) as { version?: string }).version
     if (typeof latest === 'string') {
-      consola.info(`jib ${pkg.version} (npm latest ${latest})`)
-      return
+      return { current: pkg.version, candidate: latest }
     }
   } catch (cause) {
     return new InternalError('Cannot check deployjib on npm', { cause })
@@ -34,70 +33,85 @@ const defaults = {
   confirm: tuiPromptConfirmResult,
 }
 
+/** Collect structured results without prompts, progress output or package changes in check mode. */
+async function inspectUpdates(options: { check: boolean; prompt: boolean }, deps: typeof defaults) {
+  const paths = pathsGetPaths()
+  const refresh = !options.check && options.prompt
+  const jib = options.check ? await deps.checkJib() : undefined
+  if (process.platform !== 'linux') {
+    return { jib, refresh }
+  }
+  const managed = await deps.managed(join(paths.cloudflaredDir, 'docker-compose.yml'))
+  const tunnel =
+    managed instanceof Error ? managed : managed ? await deps.cloudflaredCheckUpdate() : undefined
+  const apt = (refresh ? await deps.packagesRefresh() : undefined) ?? (await deps.packagesCheck())
+  return { jib, tunnel, apt, refresh }
+}
+export async function updateCheck(deps = defaults) {
+  const { jib, tunnel, apt } = await inspectUpdates({ check: true, prompt: false }, deps)
+  if (jib instanceof Error) {
+    return jib
+  }
+  if (tunnel instanceof Error) {
+    return tunnel
+  }
+  if (apt instanceof Error) {
+    return apt
+  }
+  return { jib, cloudflared: tunnel, packages: apt }
+}
 export async function updateMaintenance(
   options: { check: boolean; prompt: boolean },
   deps = defaults,
 ) {
+  const { jib, tunnel, apt, refresh } = await inspectUpdates(options, deps)
   const errors: Error[] = []
-  if (options.check) {
-    const error = await deps.checkJib()
-    if (error) {
-      errors.push(error)
-    }
+  if (jib instanceof Error) {
+    errors.push(jib)
+  } else if (jib) {
+    consola.info(`jib ${jib.current} (npm latest ${jib.candidate})`)
   }
   const offers: {
     label: string
     warning: string
     install: () => Promise<InternalError | undefined>
   }[] = []
-  const paths = pathsGetPaths()
-  if (process.platform === 'linux') {
-    const file = join(paths.cloudflaredDir, 'docker-compose.yml')
-    const managed = await deps.managed(file)
-    if (managed instanceof Error) {
-      errors.push(managed)
-    } else if (managed) {
-      const tunnel = await deps.cloudflaredCheckUpdate()
-      if (tunnel instanceof Error) {
-        errors.push(tunnel)
-      } else if (tunnel.candidate.localeCompare(tunnel.current, 'en', { numeric: true }) > 0) {
-        offers.push({
-          label: `cloudflared ${tunnel.current} → ${tunnel.candidate}`,
-          warning: 'Long-lived connections may reconnect. ',
-          install: () => deps.cloudflaredUpgrade(file, tunnel.candidate),
-        })
-      } else {
-        consola.info(`cloudflared ${tunnel.current} is current`)
-      }
-    }
-
-    const refresh = !options.check && options.prompt
-    const refreshError = refresh ? await deps.packagesRefresh() : undefined
-    const apt = refreshError ?? (await deps.packagesCheck())
-    if (apt instanceof Error) {
-      errors.push(apt)
+  if (tunnel) {
+    const file = join(pathsGetPaths().cloudflaredDir, 'docker-compose.yml')
+    if (tunnel instanceof Error) {
+      errors.push(tunnel)
+    } else if (tunnel.candidate.localeCompare(tunnel.current, 'en', { numeric: true }) > 0) {
+      offers.push({
+        label: `cloudflared ${tunnel.current} → ${tunnel.candidate}`,
+        warning: 'Long-lived connections may reconnect. ',
+        install: () => deps.cloudflaredUpgrade(file, tunnel.candidate),
+      })
     } else {
-      if (!refresh) {
-        consola.info('Using cached apt indexes. Run apt-get update to refresh them.')
-      }
-      if (!apt.updates.length) {
-        consola.info('No pending nginx, Docker Engine or Compose package updates in apt.')
-      }
-      if (apt.security.length) {
-        consola.info(
-          `Other security updates: ${apt.security.length}. Review with apt list --upgradable.`,
-        )
-      }
-      for (const item of apt.updates) {
-        offers.push({
-          label: `${item.name} ${item.current} → ${item.candidate}`,
-          warning:
-            item.name === 'docker-ce'
-              ? 'Docker may restart and interrupt running containers. '
-              : '',
-          install: () => deps.packagesInstall(item),
-        })
-      }
+      consola.info(`cloudflared ${tunnel.current} is current`)
+    }
+  }
+
+  if (apt instanceof Error) {
+    errors.push(apt)
+  } else if (apt) {
+    if (!refresh) {
+      consola.info('Using cached apt indexes. Run apt-get update to refresh them.')
+    }
+    if (!apt.updates.length) {
+      consola.info('No pending nginx, Docker Engine or Compose package updates in apt.')
+    }
+    if (apt.security.length) {
+      consola.info(
+        `Other security updates: ${apt.security.length}. Review with apt list --upgradable.`,
+      )
+    }
+    for (const item of apt.updates) {
+      offers.push({
+        label: `${item.name} ${item.current} → ${item.candidate}`,
+        warning:
+          item.name === 'docker-ce' ? 'Docker may restart and interrupt running containers. ' : '',
+        install: () => deps.packagesInstall(item),
+      })
     }
   }
   for (const error of errors) {

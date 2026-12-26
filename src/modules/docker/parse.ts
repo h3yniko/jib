@@ -4,7 +4,7 @@ import { parse as parseYaml } from 'yaml'
 
 /**
  * Minimal projection of a compose service used by `jib add` to resolve
- * `domain.service` + `domain.container_port`. Healthchecks, jib.* labels,
+ * `domain.service` + `domain.port`. Healthchecks, jib.* labels,
  * and host ports are intentionally not surfaced here — `jib add` only asks
  * "what services exist, what does each one publish, what can it expose?".
  */
@@ -94,29 +94,25 @@ export function dockerHasBuildServices(repoDir: string, composeFiles: string[] =
   return false
 }
 
-/**
- * Infer the port exposed *inside* the container for a service. Priority:
- *   1. first entry in `ports:` (container side of `host:container`)
- *   2. first entry in `expose:`
- *   3. undefined
- * Used by `jib add` to fill `domain.container_port` from the compose file
- * so the deploy engine can emit a correct `!override` ports list.
- */
-export function dockerInferContainerPort(service: ComposeService): number | undefined {
-  if (service.ports.length > 0) {
-    const port = parseContainerSide(service.ports[0])
-    if (port) {
-      return port
+/** Infer a unique TCP target from declared publications and exposed ports. */
+export function dockerInferContainerPort(
+  service: Pick<ComposeService, 'ports' | 'expose'>,
+): number | undefined {
+  const candidates = new Set<number>()
+  for (const entry of [...service.ports, ...service.expose]) {
+    if (typeof entry === 'string' && entry.includes('/') && !entry.endsWith('/tcp')) {
+      continue
     }
-  }
-  if (service.expose.length > 0) {
-    const exposed = service.expose[0]
-    const portNumber = typeof exposed === 'number' ? exposed : Number.parseInt(String(exposed), 10)
-    if (Number.isFinite(portNumber) && portNumber > 0) {
-      return Math.floor(portNumber)
+    if (entry && typeof entry === 'object' && 'protocol' in entry && entry.protocol !== 'tcp') {
+      continue
     }
+    const value = parseContainerSide(entry)
+    if (!value || !Number.isInteger(value) || value < 1 || value > 65535) {
+      return
+    }
+    candidates.add(value)
   }
-  return undefined
+  return candidates.size === 1 ? [...candidates][0] : undefined
 }
 
 /** True when the user's compose file declares a non-empty `ports:` list. */
@@ -127,23 +123,23 @@ export function dockerHasPublishedPorts(service: ComposeService): boolean {
 /** Extract the *container* side of a single `ports:` entry. */
 function parseContainerSide(port: unknown): number | undefined {
   if (typeof port === 'number') {
-    return Math.floor(port)
+    return port
   }
   if (typeof port === 'string') {
     const stripped = port.split('/')[0] ?? port
     const parts = stripped.split(':')
     // "80" -> container 80; "8080:80" -> 80; "127.0.0.1:8080:80" -> 80
     const tail = parts[parts.length - 1] ?? ''
-    const portNumber = Number.parseInt(tail, 10)
+    const portNumber = Number(tail)
     return Number.isFinite(portNumber) && portNumber > 0 ? portNumber : undefined
   }
   if (port && typeof port === 'object' && 'target' in port) {
     const target = (port as { target: unknown }).target
     if (typeof target === 'number') {
-      return Math.floor(target)
+      return target
     }
     if (typeof target === 'string') {
-      const portNumber = Number.parseInt(target, 10)
+      const portNumber = Number(target)
       return Number.isFinite(portNumber) && portNumber > 0 ? portNumber : undefined
     }
   }

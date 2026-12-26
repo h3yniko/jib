@@ -1,17 +1,16 @@
 import { mkdir, rm } from 'node:fs/promises'
-import type { App, Config } from '@jib/config'
+import { type App, type Config, configValidateCredentials } from '@jib/config'
 import { InternalError, type JibError, NotFoundError, ValidationError } from '@jib/errors'
 import {
   type Paths,
   pathsPathExistsResult,
-  pathsDockerHubImage,
   pathsRepoPath,
   pathsIsExternalRepoURL,
 } from '@jib/paths'
 import { githubCleanLegacyOrigin } from './backend/github/remote-url.ts'
 import * as git from './git.ts'
 import { resolveSourceDriverResult } from './registry.ts'
-import { sourcesSyncLocalCheckout, sourcesSyncRemoteCheckout } from './sync.ts'
+import { sourcesSyncRemoteCheckout } from './sync.ts'
 import type {
   InspectionCheckout,
   PreparedSource,
@@ -29,13 +28,11 @@ function resolveTargetApp(cfg: Config, target: SourceTarget): App | NotFoundErro
   if (!target.repo) {
     return new NotFoundError(`app "${target.app}" not found in config`)
   }
-  const image = pathsDockerHubImage(target.repo)
   return {
-    repo: image ? 'local' : target.repo,
+    repo: target.repo,
     branch: target.branch ?? 'main',
     domains: [],
-    ...(image ? { image } : {}),
-    ...(target.source ? { source: target.source } : {}),
+    ...(target.source ? { credentials: target.source } : {}),
   }
 }
 
@@ -51,10 +48,14 @@ export async function sourcesResolve(
   if (app instanceof Error) {
     return app
   }
-  if (app.repo === 'local') {
-    return new ValidationError(`app "${target.app}" uses a local repo and has no remote source`)
+  if (app.repo === undefined) {
+    return new ValidationError(`app "${target.app}" uses an image and has no remote source`)
   }
   const workdir = pathsRepoPath(paths, target.app, app.repo)
+  const invalid = configValidateCredentials(cfg, app)
+  if (invalid) {
+    return invalid
+  }
   const driver = resolveSourceDriverResult(cfg, app)
   if (driver instanceof Error) {
     return driver
@@ -95,7 +96,7 @@ export async function sourcesSync(
     return app
   }
 
-  if (app.image) {
+  if (app.repo === undefined) {
     const workdir = pathsRepoPath(paths, target.app, app.repo)
     try {
       await mkdir(workdir, { recursive: true, mode: 0o750 })
@@ -105,14 +106,6 @@ export async function sourcesSync(
       })
     }
     return { workdir, sha: app.image }
-  }
-
-  if (app.repo === 'local') {
-    return sourcesSyncLocalCheckout(
-      target.app,
-      pathsRepoPath(paths, target.app, app.repo),
-      ref ?? app.branch,
-    )
   }
 
   const source = await sourcesResolve(cfg, paths, target, ref)
@@ -164,7 +157,7 @@ export async function sourcesProbe(
   if (app instanceof Error) {
     return app
   }
-  if (app.repo === 'local') {
+  if (app.repo === undefined) {
     return null
   }
 
@@ -192,7 +185,7 @@ export async function sourcesProbe(
 export async function sourcesRemoveCheckout(
   paths: Paths,
   app: string,
-  repo: string,
+  repo: string | undefined,
 ): Promise<InternalError | undefined> {
   const workdir = pathsRepoPath(paths, app, repo)
   try {

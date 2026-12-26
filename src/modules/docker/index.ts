@@ -6,13 +6,6 @@ export {
 } from './compose.ts'
 export type { DockerExec, ExecResult } from './exec.ts'
 export {
-  dockerAllHealthy,
-  dockerBuildEndpoint,
-  type CheckHealthOptions,
-  dockerCheckHealth,
-  type HealthResult,
-} from './health.ts'
-export {
   dockerOverridePath,
   type OverrideFile,
   type OverrideService,
@@ -40,6 +33,6 @@ export {
   type ComposeInspection,
   dockerDiscoverComposeFiles,
   dockerInspectComposeApp,
-  dockerResolveFromCompose,
 } from './resolve.ts'
 export { type ExecParts, dockerExecApp, dockerRunApp } from './shell.ts'
+export { dockerPrepareImage, dockerRenderImageCompose } from './image.ts'
