@@ -1,33 +1,9 @@
 import type { Config } from '@jib/config'
 import { dockerComposeFor } from '@jib/docker'
-import { type JibError, NotFoundError, errorsToJibError } from '@jib/errors'
+import { InternalError, type JibError, NotFoundError, errorsToJibError } from '@jib/errors'
 import { type Paths, pathsRepoPath } from '@jib/paths'
-import { stateAcquireLock, stateRecordFailure } from '@jib/state'
+import { stateAcquireLock } from '@jib/state'
 import { reconcileApp } from '@/flows/reconcile/app.ts'
-import { deployRunFlow } from './flow.ts'
-import { deployLinkSecrets, deploySyncOverride } from './support.ts'
-import type { DeployCmd, DeployDeps, DeployResult, DeployProgress } from './types.ts'
-
-export { MIN_DISK_BYTES } from './types.ts'
-export type { DeployCmd, DeployDeps, DeployResult, DeployProgress } from './types.ts'
-
-/** Caller holds the app lock from source preparation through failure recording. */
-export async function deployApp(
-  deps: DeployDeps,
-  cmd: DeployCmd,
-  emit: DeployProgress,
-): Promise<JibError | DeployResult> {
-  const result = await deployRunFlow(deps, cmd, emit)
-  if (result instanceof Error) {
-    deps.log.error(`deploy ${cmd.app} failed: ${result.message}`)
-    const recordFailureError = await stateRecordFailure(deps.stateDir, cmd.app, result.message)
-    if (recordFailureError) {
-      deps.log.error(`deploy ${cmd.app} failure state update failed: ${recordFailureError.message}`)
-    }
-  }
-
-  return result
-}
 
 type AppContext = { cfg: Config; paths: Paths }
 
@@ -66,19 +42,17 @@ async function withAppCompose(
       if (operation === 'start') {
         return await reconcileApp(ctx, { app, workdir, rebuild: false })
       }
-      const overrideError = await deploySyncOverride(ctx.paths, app, appCfg, workdir)
-      if (overrideError) {
-        return overrideError
-      }
-      const secretsError = await deployLinkSecrets(ctx.paths, app, workdir)
-      if (secretsError) {
-        return secretsError
-      }
       const compose = dockerComposeFor(ctx.cfg, ctx.paths, app, { workdir })
       if (compose instanceof Error) {
         return compose
       }
-      return await compose.down(false)
+      const error = await compose.down()
+      if (error) {
+        return new InternalError(
+          `Could not stop ${app}. Check the Compose files and retry jib stop ${app}. ${error.message}`,
+          { cause: error },
+        )
+      }
     } finally {
       await release()
     }

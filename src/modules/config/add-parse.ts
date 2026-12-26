@@ -2,7 +2,7 @@ import { InternalError, ValidationError } from '@jib/errors'
 import { configAllocatePort } from './port-allocator.ts'
 import type { App, Config, Domain } from './schema.ts'
 
-export interface ParsedDomain {
+export type ParsedDomain = {
   host: string
   container_port?: number
   service?: string

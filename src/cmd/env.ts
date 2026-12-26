@@ -46,7 +46,7 @@ async function envSetRunCommand(args: ArgumentsCamelCase<{ app: string; pair: st
   }
   const separator = pair.indexOf('=')
   if (separator < 1) {
-    return new CliError('invalid_env_pair', `invalid format "${pair}" — expected KEY=VALUE`)
+    return new CliError('invalid_env_pair', 'invalid format, expected KEY=VALUE')
   }
   const key = pair.slice(0, separator)
   const value = pair.slice(separator + 1)

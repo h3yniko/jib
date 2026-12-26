@@ -8,7 +8,6 @@ import { InternalError } from '@jib/errors'
 import { pathsGetPaths, pathsRepoPath } from '@jib/paths'
 import { stateAcquireLock, stateLoad, stateSave } from '@jib/state'
 import { deployRun } from '@/flows/deploy/run.ts'
-import { deployRunFlow } from './flow.ts'
 
 void test('rebuild records and notifies the local revision without syncing or guessing its branch', async (testCtx) => {
   const root = await mkdtemp(join(tmpdir(), 'jib-rebuild-'))
@@ -27,7 +26,7 @@ void test('rebuild records and notifies the local revision without syncing or gu
   const build = (app: string) =>
     deployRun(
       { cfg, paths },
-      { app, trigger: 'manual', rebuild: true },
+      { app, trigger: 'manual' },
       {
         acquireLock: stateAcquireLock,
         load: stateLoad,
@@ -39,10 +38,7 @@ void test('rebuild records and notifies the local revision without syncing or gu
           assert(locked instanceof Error)
           return 'current-head'
         },
-        deploy: (deps, cmd, emit) =>
-          deployRunFlow(deps, cmd, emit, async () =>
-            fail ? new InternalError('health failed') : undefined,
-          ),
+        reconcile: async () => (fail ? new InternalError('health failed') : undefined),
         notify: async (_ctx, event) => {
           const release = await stateAcquireLock(paths.locksDir, app, { blocking: false })
           assert(!(release instanceof Error))
@@ -58,6 +54,7 @@ void test('rebuild records and notifies the local revision without syncing or gu
   const failed = await stateLoad(paths.stateDir, 'blog')
   assert(!(failed instanceof Error))
   assert.notEqual(failed.deployed_sha, 'current-head')
+  assert.equal(failed.last_deploy_status, 'failure')
   fail = false
   for (const [app, expected] of Object.entries({ blog: 'current-head', cache: 'redis:latest' })) {
     const result = await build(app)

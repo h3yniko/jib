@@ -1,4 +1,9 @@
-import { cloudflaredHasTunnelToken } from '@jib-module/cloudflared'
+import {
+  CLOUDFLARED_PRIMARY,
+  cloudflaredReady,
+  cloudflaredInstalled,
+  cloudflaredHasTunnelToken,
+} from '@jib-module/cloudflared'
 import { type Config, configWrite } from '@jib/config'
 import type { JibError } from '@jib/errors'
 import type { Paths } from '@jib/paths'
@@ -9,7 +14,12 @@ export async function initReconcileOptionalModules(
   paths: Paths,
   options: { check?: boolean } = {},
 ): Promise<Config | JibError> {
-  if (config.modules.cloudflared !== undefined || !cloudflaredHasTunnelToken(paths)) {
+  if (
+    config.modules.cloudflared !== undefined ||
+    !cloudflaredInstalled(paths) ||
+    !cloudflaredHasTunnelToken(paths) ||
+    !(await cloudflaredReady(CLOUDFLARED_PRIMARY, undefined, 1))
+  ) {
     return config
   }
 

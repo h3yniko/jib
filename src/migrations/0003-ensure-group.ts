@@ -49,7 +49,7 @@ export const m0003_ensure_group: JibMigration = {
 function runPermissionRepair(label: string, args: readonly string[]): InternalError | undefined {
   try {
     const result = $.sync`${args}`
-    if ((result.exitCode ?? 0) === 0) {
+    if ((result.exitCode ?? 1) === 0) {
       return undefined
     }
     return new InternalError(`${label}: ${migrationCommandDetail(result)}`)

@@ -7,10 +7,12 @@ export { cloudflaredInstallResult } from './install.ts'
 export { cloudflaredUninstallResult } from './uninstall.ts'
 export {
   cloudflaredEnableConfig,
+  cloudflaredReadToken,
   cloudflaredEnableService,
   cloudflaredHasTunnelToken,
   cloudflaredSaveTunnelToken,
   cloudflaredTunnelTokenPath,
 } from './service.ts'
-export { cloudflaredReadStatus } from './status.ts'
+export { cloudflaredReady, CLOUDFLARED_PRIMARY } from './runtime.ts'
+export { cloudflaredReadStatus, cloudflaredInstalled } from './status.ts'
 export { cloudflaredExtractTunnelToken } from './token.ts'

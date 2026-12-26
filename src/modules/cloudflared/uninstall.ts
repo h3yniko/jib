@@ -86,7 +86,7 @@ function cloudflaredCommandFailure(result: unknown): string | undefined {
   if (!isCloudflaredCommandResult(result)) {
     return undefined
   }
-  const exitCode = result.exitCode ?? 0
+  const exitCode = result.exitCode ?? 1
   if (exitCode === 0) {
     return undefined
   }

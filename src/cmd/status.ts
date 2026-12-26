@@ -1,7 +1,9 @@
+import { InternalError } from '@jib/errors'
 import { pathsGetPaths } from '@jib/paths'
-import type { AppStatus, ServiceStatus, SourceStatus } from '@jib/state'
+import type { SourceStatus } from '@jib/sources'
 import type { CommandModule } from 'yargs'
-import { statusCollectSnapshot } from '@/flows/status/report.ts'
+import type { AppStatus, ServiceStatus } from '@/flows/status/collect.ts'
+import { statusCollectSnapshot, statusAppHealthy } from '@/flows/status/report.ts'
 import { machineFormatStatus, machineWarnings } from '@/modules/machine/status.ts'
 import { notificationsStatus } from '@/modules/notifications/service.ts'
 import { cmdCreateHandler } from './handler.ts'
@@ -68,12 +70,19 @@ function printApps(apps: AppStatus[]): void {
     if (index > 0) {
       printLine()
     }
-    const sha = app.sha ? app.sha.slice(0, 7) : 'never deployed'
-    const ago = timeAgo(app.lastDeploy)
-    const deployState = app.lastDeployStatus || 'unknown'
-    const deployInfo = app.lastDeploy ? `${deployState}  ${sha}  ${ago}` : `${deployState}  ${sha}`
-    printLine(`  ${app.name}`)
-    printLine(`    deploy:   ${deployInfo}`)
+    printLine(`  ${statusAppHealthy(app) ? '✅' : '⚠️'} ${app.name}`)
+    if (app.stateUnavailable) {
+      printLine('    deployment state unavailable')
+    } else {
+      const revision = /^[a-f0-9]{40,64}$/i.test(app.sha) ? app.sha.slice(0, 7) : app.sha
+      printLine(`    deployed: ${revision || 'never deployed'}`)
+      if (app.lastDeploy) {
+        printLine(`    last attempt: ${app.lastDeployStatus}  ${timeAgo(app.lastDeploy)}`)
+      }
+    }
+    for (const missing of app.missingServices) {
+      printLine(`    service:  ${missing.padEnd(16)} missing`)
+    }
     if (app.containerError) {
       printLine(`    containers: unknown (${app.containerError})`)
     } else if (app.containers.length === 0) {
@@ -117,14 +126,15 @@ async function statusRunCommand() {
   printLine()
   printServices(services)
   printSources(sources)
-  if (!(apps instanceof Error)) {
-    printApps(apps)
-  }
+  printApps(apps)
   printLine()
   if (!(notifications instanceof Error)) {
     printLine(notifications)
   }
-  return apps instanceof Error ? apps : notifications instanceof Error ? notifications : undefined
+  if (apps.some((app) => app.stateUnavailable)) {
+    return new InternalError('Could not read deployment state for all apps.')
+  }
+  return notifications instanceof Error ? notifications : undefined
 }
 
 export default cliStatusCommand

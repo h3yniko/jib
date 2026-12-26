@@ -12,6 +12,7 @@ export interface PortMapping {
 /** Input shape for `dockerBuildOverride`: per-service labels + optional port list. */
 export interface OverrideService {
   name: string
+  image?: string
   /** Extra ports to publish. Emitted with YAML `!override` to replace the
    * user's `ports:` list (requires Docker Compose 2.24+). */
   ports?: PortMapping[]
@@ -21,6 +22,7 @@ export interface OverrideFile {
   services: Record<
     string,
     {
+      image?: string
       labels: Record<string, string>
       restart: string
       logging: { driver: string; options: Record<string, string> }
@@ -42,11 +44,12 @@ export function dockerBuildOverride(app: string, services: OverrideService[]): O
   const out: OverrideFile['services'] = {}
   for (const service of services) {
     out[service.name] = {
+      ...(service.image ? { image: service.image } : {}),
       labels: JIB_LABELS(app),
       restart: 'unless-stopped',
       logging: LOG_OPTS,
       ...(service.ports && service.ports.length > 0
-        ? { ports: service.ports.map((port) => `${port.host}:${port.container}`) }
+        ? { ports: service.ports.map((port) => `127.0.0.1:${port.host}:${port.container}`) }
         : {}),
     }
   }

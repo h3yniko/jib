@@ -15,7 +15,7 @@ interface OptionalModuleDeps {
 
 /** Rolls back one module after setup failure and logs cleanup failures at the owning init boundary. */
 async function rollbackModuleInstall(mod: FirstPartyModule, ctx: InitContext): Promise<void> {
-  if (!mod.uninstall) {
+  if (!mod.uninstall || ctx.config.modules[mod.manifest.name] === true) {
     return
   }
   try {
@@ -67,15 +67,19 @@ export async function initConfigureOptionalModules(
 
   let current = config
   for (const mod of candidates) {
+    const repair = current.modules[mod.manifest.name] === true
     const enabled = await (ask
       ? ask(mod)
       : tuiPromptConfirmResult({
           message:
-            `Enable optional module "${mod.manifest.name}"? ${mod.manifest.description ?? ''}`.trim(),
+            `${repair ? 'Repair' : 'Enable'} optional module "${mod.manifest.name}"? ${mod.manifest.description ?? ''}`.trim(),
           initialValue: false,
         }))
     if (enabled instanceof Error) {
       return enabled
+    }
+    if (!enabled && repair) {
+      continue
     }
     if (!enabled) {
       const persisted = await initPersistModuleChoice(

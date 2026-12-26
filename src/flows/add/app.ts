@@ -1,7 +1,6 @@
 import { type App, AppSchema, type Domain, type HealthCheck } from '@jib/config'
 import { ValidationError } from '@jib/errors'
 import { pathsDockerHubImage } from '@jib/paths'
-import { GENERATED_COMPOSE_FILE } from './compose-scaffold.ts'
 import type { AddInputs } from './types.ts'
 
 /** Builds the initial draft app config before compose inspection fills in details. */
@@ -15,7 +14,6 @@ export function addBuildDraftApp(
     ...(image ? { image } : {}),
     branch: args.branch ?? 'main',
     domains: [],
-    ...(!inputs.composeRaw && image ? { compose: [GENERATED_COMPOSE_FILE] } : {}),
     ...(args.source ? { source: args.source } : {}),
     ...(inputs.composeRaw ? { compose: inputs.composeRaw } : {}),
     ...(inputs.healthChecks.length > 0 ? { health: inputs.healthChecks } : {}),

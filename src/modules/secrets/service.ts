@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
-import { chmod, mkdir, open, rename, rm, stat, unlink } from 'node:fs/promises'
+import { chmod, mkdir, open, rename, rm, rmdir, stat, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
-import { InternalError, NotFoundError } from '@jib/errors'
+import { InternalError, NotFoundError, ValidationError } from '@jib/errors'
 
 // Approved exception to the ctx convention: pass the secrets directory directly.
 
@@ -30,8 +30,12 @@ function parseEnv(content: string): { lines: string[]; entries: Map<string, numb
       continue
     }
     const eq = trimmed.indexOf('=')
-    if (eq > 0) {
-      entries.set(trimmed.slice(0, eq), index)
+    const key = trimmed
+      .slice(0, eq)
+      .replace(/^export\s+/, '')
+      .trim()
+    if (eq > 0 && /^[\w.-]+$/.test(key)) {
+      entries.set(key, index)
     }
   }
   return { lines, entries }
@@ -127,13 +131,68 @@ export async function secretsReadMasked(
   })
 }
 
+function assignment(key: string, value: string) {
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
+    return new ValidationError('Expected a valid environment variable name')
+  }
+  if (/[\r\n]/.test(value) || value.includes('\0')) {
+    return new ValidationError('Environment values must be one line without NUL characters')
+  }
+  // Protect spaces and comments. Compose expands $$ to a literal dollar.
+  const literal = /^[\w./:@%+=,-]*$/.test(value)
+    ? value
+    : JSON.stringify(value).replaceAll('$', () => '$$')
+  return `${key}=${literal}`
+}
+
+/** Add publishes a complete file before publishing the app. Never adopt a concurrent writer's directory. */
+export async function secretsCreateApp(
+  secretsDir: string,
+  app: string,
+  entries: readonly { key: string; value: string }[],
+) {
+  if (!entries.length) {
+    return
+  }
+  const lines: string[] = []
+  for (const { key, value } of entries) {
+    const line = assignment(key, value)
+    if (line instanceof Error) {
+      return line
+    }
+    lines.push(line)
+  }
+  const dir = join(secretsDir, app)
+  try {
+    await mkdir(secretsDir, { recursive: true, mode: DIR_MODE })
+    await mkdir(dir, { mode: DIR_MODE })
+  } catch (cause) {
+    return secretFileError('creating', dir, cause)
+  }
+  try {
+    await chmod(dir, DIR_MODE)
+    const error = await writeSecure(join(dir, '.env'), lines.join('\n') + '\n')
+    if (error) {
+      await rmdir(dir).catch(() => undefined)
+    }
+    return error
+  } catch (cause) {
+    await rmdir(dir).catch(() => undefined)
+    return secretFileError('creating', dir, cause)
+  }
+}
+
 /** Inserts or updates one secret key in an app env file. */
 export async function secretsUpsert(
   secretsDir: string,
   app: string,
   key: string,
   value: string,
-): Promise<undefined | InternalError> {
+): Promise<undefined | InternalError | ValidationError> {
+  const line = assignment(key, value)
+  if (line instanceof Error) {
+    return line
+  }
   const appDir = join(secretsDir, app)
   try {
     const created = await mkdir(appDir, { recursive: true, mode: DIR_MODE })
@@ -150,7 +209,6 @@ export async function secretsUpsert(
     return existing
   }
   const { lines, entries } = parseEnv(existing ?? '')
-  const line = `${key}=${value}`
   const idx = entries.get(key)
   if (idx !== undefined) {
     lines[idx] = line

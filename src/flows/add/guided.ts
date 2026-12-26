@@ -21,10 +21,15 @@ export function addSplitCommaValues(raw?: string | null): string[] {
 
 /** Parses a single `KEY=VALUE` entry for add-flow env configuration. */
 export function addParseEnvEntry(raw: string): EnvEntry | ValidationError {
-  const line = raw.trim()
+  const line = raw
   const eq = line.indexOf('=')
-  if (eq < 1) {
-    return new ValidationError(`invalid env entry "${raw}" - expected KEY=VALUE`)
+  if (
+    eq < 1 ||
+    !/^[A-Za-z_][A-Za-z0-9_]*$/.test(line.slice(0, eq)) ||
+    /[\r\n]/.test(raw) ||
+    raw.includes('\0')
+  ) {
+    return new ValidationError('invalid env entry, expected KEY=VALUE')
   }
   return { key: line.slice(0, eq), value: line.slice(eq + 1) }
 }
@@ -97,7 +102,12 @@ export function addRenderPlanSummary(input: {
   app: string
   composeFiles: string[]
   services: AddServiceSummary[]
-  domains: { host: string; service?: string | undefined }[]
+  domains: {
+    host: string
+    service?: string | undefined
+    port?: number | undefined
+    container_port?: number | undefined
+  }[]
   configEntries: ConfigEntry[]
   envFile: string
 }): string {
@@ -106,8 +116,13 @@ export function addRenderPlanSummary(input: {
   for (const service of input.services) {
     const hosts = input.domains
       .filter((domain) => domain.service === service.name)
-      .map((domain) => domain.host)
-    const exposure = hosts.length > 0 ? hosts.join(', ') : 'internal only'
+      .map((domain) => `${domain.host} → 127.0.0.1:${domain.port}:${domain.container_port}`)
+    const exposure =
+      hosts.length > 0
+        ? hosts.join(', ')
+        : service.publishesPorts
+          ? 'ports published by Compose (unmanaged)'
+          : 'no managed route'
     lines.push(`  ${service.name}: ${exposure}`)
   }
   for (const scope of ['runtime', 'build'] as const) {
@@ -115,7 +130,7 @@ export function addRenderPlanSummary(input: {
       .filter((entry) => entry.scope === scope || entry.scope === 'both')
       .map((entry) => `  ${entry.key}`)
     lines.push(
-      `${scope} vars (${input.envFile}):`,
+      `${scope} hints (${input.envFile}):`,
       ...(variables.length > 0 ? variables : ['  none']),
     )
   }

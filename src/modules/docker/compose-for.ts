@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Config } from '@jib/config'
 import { NotFoundError } from '@jib/errors'
-import { type Paths, pathsRepoPath } from '@jib/paths'
+import { type Paths, pathsManagedComposePath, pathsRepoPath } from '@jib/paths'
 import { type DockerCompose, dockerCreateCompose } from './compose.ts'
 import type { DockerExec } from './exec.ts'
 import { dockerOverridePath } from './override.ts'
@@ -29,6 +29,9 @@ export function dockerComposeFor(
     app,
     dir,
     files,
+    ...(!appCfg.image && files[0] === pathsManagedComposePath(paths, app)
+      ? { projectDirectory: dir }
+      : {}),
     override: dockerOverridePath(paths.overridesDir, app),
     ...(existsSync(envFile) ? { envFile } : {}),
     ...(options.exec ? { exec: options.exec } : {}),

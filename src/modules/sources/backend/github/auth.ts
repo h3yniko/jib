@@ -20,10 +20,9 @@ export function githubAuthPemPath(paths: Paths, sourceName: string): string {
 
 /** Resolves fresh credentials for an app's configured GitHub source. */
 export async function githubAuthRefresh(
+  { cfg, paths, signal }: { cfg: Config; paths: Paths; signal: AbortSignal | undefined },
   sourceName: string,
-  cfg: Config,
   app: App,
-  paths: Paths,
 ): Promise<AuthResult | JibError> {
   const source = githubGetSource(cfg, sourceName)
   if (!source) {
@@ -49,7 +48,7 @@ export async function githubAuthRefresh(
   if (!org) {
     return new ValidationError(`invalid repo "${app.repo}"`)
   }
-  const installationId = await githubInstallationFindForOrg(source.app_id, pem, org)
+  const installationId = await githubInstallationFindForOrg(source.app_id, pem, org, signal)
   if (installationId instanceof Error) {
     return installationId
   }
@@ -57,6 +56,7 @@ export async function githubAuthRefresh(
     source.app_id,
     pem,
     installationId,
+    signal,
   )
   if (installationToken instanceof Error) {
     return installationToken

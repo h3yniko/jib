@@ -1,6 +1,6 @@
 import {
   cloudflaredEnableService,
-  cloudflaredHasTunnelToken,
+  cloudflaredReadToken,
   cloudflaredSaveTunnelToken,
 } from '@jib-module/cloudflared'
 import { type CancelledError, InternalError, type ValidationError } from '@jib/errors'
@@ -15,7 +15,7 @@ interface CloudflaredSetupLogger {
 
 interface CloudflaredSetupDeps {
   enableService?: typeof cloudflaredEnableService
-  hasToken?: typeof cloudflaredHasTunnelToken
+  readToken?: typeof cloudflaredReadToken
   logger?: CloudflaredSetupLogger
   promptConfirm?: typeof tuiPromptConfirmResult
   promptPassword?: typeof tuiPromptPasswordResult
@@ -53,13 +53,16 @@ export async function cloudflaredRunSetupResult(
   | InternalError
   | ValidationError
 > {
-  const hasToken = deps.hasToken ?? cloudflaredHasTunnelToken
+  const previous = (deps.readToken ?? cloudflaredReadToken)(paths)
+  if (previous instanceof Error) {
+    return previous
+  }
   const confirm = deps.promptConfirm ?? tuiPromptConfirmResult
   const password = deps.promptPassword ?? tuiPromptPasswordResult
   const saveToken = deps.saveToken ?? cloudflaredSaveTunnelToken
   const enableService = deps.enableService ?? cloudflaredEnableService
 
-  if (hasToken(paths)) {
+  if (previous) {
     try {
       const replace = await confirm({
         message: 'Existing tunnel token found. Replace it?',
@@ -69,7 +72,8 @@ export async function cloudflaredRunSetupResult(
         return replace
       }
       if (!replace) {
-        return startService(true, enableService)
+        const error = await enableService(paths, false)
+        return error ?? { status: 'configured', keptExisting: true }
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
@@ -100,27 +104,24 @@ export async function cloudflaredRunSetupResult(
     return { status: 'skipped', reason: 'invalid_token' }
   }
 
-  return startService(false, enableService)
-}
-
-/** Starts the managed cloudflared service and maps startup failures to an internal result error. */
-async function startService(
-  keptExisting: boolean,
-  enableService: typeof cloudflaredEnableService,
-): Promise<CloudflaredSetupConfigured | InternalError> {
-  try {
-    const started = await enableService()
-    if (!started.ok) {
-      const message = started.detail
-        ? `cloudflared failed to start: ${started.detail}`
-        : 'cloudflared failed to start'
-      return new InternalError(message)
-    }
-    return { status: 'configured', keptExisting }
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
-    return new InternalError(`cloudflared failed to start: ${message}`, { cause: error })
+  const error = await enableService(paths, !!previous)
+  if (!error) {
+    return { status: 'configured', keptExisting: false }
   }
+  if (!previous) {
+    return error
+  }
+  const restored = await saveToken(paths, previous)
+  if (restored !== true) {
+    return new InternalError(`${error.message}. Could not restore the previous tunnel token.`, {
+      cause: error,
+    })
+  }
+  const recovery = await enableService(paths, true)
+  return new InternalError(
+    `${error.message}. Previous token restored. ${recovery ? 'Tunnel recovery failed. Check jib cloudflared status.' : 'Previous tunnel is ready.'}`,
+    { cause: error },
+  )
 }
 
 /** Prints where Cloudflare exposes tunnel tokens before the password prompt is shown. */

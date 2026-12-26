@@ -5,7 +5,7 @@ import { tuiIntro, tuiLog, tuiNote, tuiOutro } from '@jib/tui'
 import type { ArgumentsCamelCase, CommandModule } from 'yargs'
 import { initConfigureOptionalModules } from '@/flows/init/optional.ts'
 import { initReconcileOptionalModules } from '@/flows/init/reconcile.ts'
-import { initUnseenOptionalModules } from '@/flows/init/registry.ts'
+import { initPendingOptionalModules } from '@/flows/init/registry.ts'
 import { notificationsOfferSetup } from '@/modules/notifications/setup.ts'
 import { hasBootstrapState } from '../migrations/service.ts'
 import { cmdCreateHandler } from './handler.ts'
@@ -53,7 +53,7 @@ async function initRunCommand(args: ArgumentsCamelCase<{ check?: boolean }>) {
     return config
   }
 
-  const unseen = initUnseenOptionalModules(config)
+  const unseen = initPendingOptionalModules(config, paths)
   const notificationsPending = config.notifications === undefined
   if (args.check || (unseen.length === 0 && !notificationsPending)) {
     const pending = [

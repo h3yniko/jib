@@ -1,13 +1,14 @@
-import { rm } from 'node:fs/promises'
+import { lstat, mkdir, writeFile, rm } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { type App, configLoad, configWrite } from '@jib/config'
-import type { ComposeInspection } from '@jib/docker'
-import { CancelledError, InternalError, type JibError, errorsToJibError } from '@jib/errors'
-import { type Logger, loggingCreateLogger } from '@jib/logging'
-import { pathsManagedComposePath } from '@jib/paths'
-import { secretsRemove, secretsUpsert } from '@jib/secrets'
+import { type ComposeInspection, dockerOverridePath } from '@jib/docker'
+import { CancelledError, ValidationError, type JibError, errorsToJibError } from '@jib/errors'
+import { pathsManagedComposePath, pathsRepoPath } from '@jib/paths'
+import { secretsRemoveApp, secretsCreateApp } from '@jib/secrets'
 import { sourcesCloneForInspection, sourcesRemoveCheckout } from '@jib/sources'
 import { type Step, txRunSteps } from '@jib/tx'
-import { addPrepareDockerHubWorkdir } from './dockerhub.ts'
+import { addRenderDockerHubCompose } from './dockerhub.ts'
 import { addInspectCompose } from './inspect.ts'
 import { addConfirmPlan } from './plan.ts'
 import { addBuildResolvedApp, addCollectGuidedInputs } from './resolve.ts'
@@ -16,9 +17,11 @@ import type { AddFlowObserver, AddFlowParams, AddFlowResult, GuidedInputs } from
 interface AddRunContext {
   readonly params: AddFlowParams
   readonly observer: AddFlowObserver
-  readonly log: Logger
   inspection: ComposeInspection
   workdir: string
+  inspectedSha: string
+  createdCheckout: boolean
+  generatedCompose: boolean
   guided: GuidedInputs
   finalApp: App
   secretsWritten: number
@@ -32,9 +35,11 @@ export async function addRun(
   const state: AddRunContext = {
     params: ctx,
     observer,
-    log: loggingCreateLogger('add'),
     inspection: { composeFiles: [], services: [] },
     workdir: '',
+    inspectedSha: '',
+    createdCheckout: false,
+    generatedCompose: false,
     guided: { domains: [], configEntries: [] },
     finalApp: ctx.draftApp,
     secretsWritten: 0,
@@ -50,8 +55,9 @@ export async function addRun(
       collectGuidedInputsStep,
       resolveAppStep,
       confirmPlanStep,
-      writeConfigStep,
       writeSecretsStep,
+      // The watcher can see this app as soon as its config is published.
+      writeConfigStep,
     ],
     {
       signal: ctx.signal ?? { cancelled: false },
@@ -61,12 +67,45 @@ export async function addRun(
   if (error) {
     return error
   }
-  return { finalApp: state.finalApp, secretsWritten: state.secretsWritten }
+  return {
+    finalApp: state.finalApp,
+    secretsWritten: state.secretsWritten,
+    inspectedSha: state.inspectedSha,
+    createdCheckout: state.createdCheckout,
+  }
 }
 
 const prepareRepoStep: Step<AddRunContext, string, JibError> = {
   name: 'repo',
   async up(ctx) {
+    const { appName, paths, draftApp, cfg } = ctx.params
+    const repoPath = pathsRepoPath(paths, appName, draftApp.repo)
+    if (
+      Object.entries(cfg.apps).some(
+        ([name, app]) => pathsRepoPath(paths, name, app.repo) === repoPath,
+      )
+    ) {
+      return new ValidationError('Another app already manages this checkout.')
+    }
+    for (const path of [
+      join(paths.secretsDir, appName),
+      pathsManagedComposePath(paths, appName),
+      dockerOverridePath(paths.overridesDir, appName),
+      join(paths.stateDir, appName + '.json'),
+      join(paths.nginxDir, appName),
+      join(repoPath, '.env'),
+    ]) {
+      try {
+        await lstat(path)
+        return new ValidationError(
+          `Refusing to replace existing app data at ${path}. Move it aside before adding this app.`,
+        )
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+          return errorsToJibError(error)
+        }
+      }
+    }
     const inspectionCheckout = await sourcesCloneForInspection(ctx.params.cfg, ctx.params.paths, {
       app: ctx.params.appName,
       repo: ctx.params.inputs.repo,
@@ -76,20 +115,20 @@ const prepareRepoStep: Step<AddRunContext, string, JibError> = {
     if (inspectionCheckout instanceof Error) {
       return inspectionCheckout
     }
-    const dockerHubWorkdir = await addPrepareDockerHubWorkdir(
-      ctx.params.paths,
-      ctx.params.appName,
-      ctx.params.inputs.repo,
-      ctx.params.inputs.persistPaths,
-    )
-    if (dockerHubWorkdir instanceof Error) {
-      return dockerHubWorkdir
-    }
-    ctx.workdir = dockerHubWorkdir ?? inspectionCheckout.workdir
+    ctx.workdir = inspectionCheckout.workdir
+    ctx.createdCheckout = inspectionCheckout.created
+    ctx.inspectedSha = inspectionCheckout.sha
     ctx.observer.onStateChange?.('repo_prepared')
-    return ctx.params.draftApp.image ? 'local' : ctx.params.inputs.repo
+    return draftApp.repo
   },
   async down(ctx, repo) {
+    const { paths, appName } = ctx.params
+    if (ctx.generatedCompose) {
+      await rm(pathsManagedComposePath(paths, appName), { force: true })
+    }
+    if (!ctx.createdCheckout) {
+      return undefined
+    }
     try {
       return await sourcesRemoveCheckout(ctx.params.paths, ctx.params.appName, repo)
     } catch (error) {
@@ -101,10 +140,27 @@ const prepareRepoStep: Step<AddRunContext, string, JibError> = {
 const inspectComposeStep: Step<AddRunContext, undefined, JibError> = {
   name: 'compose inspection',
   async up(ctx) {
-    const inspection = await addInspectCompose(ctx.params.draftApp, ctx.workdir)
+    const { paths, appName, draftApp, inputs } = ctx.params
+    const target = pathsManagedComposePath(paths, appName)
+    let app = draftApp
+    if (draftApp.image && !draftApp.compose?.length) {
+      try {
+        await mkdir(dirname(target), { recursive: true, mode: 0o750 })
+        await writeFile(target, addRenderDockerHubCompose(draftApp.image, inputs.persistPaths), {
+          flag: 'wx',
+          mode: 0o640,
+        })
+        ctx.generatedCompose = true
+        app = { ...draftApp, compose: [target] }
+      } catch (error) {
+        return errorsToJibError(error)
+      }
+    }
+    const inspection = await addInspectCompose(app, ctx.workdir, target)
     if (inspection instanceof Error) {
       return inspection
     }
+    ctx.generatedCompose ||= inspection.composeFiles.includes(target)
     ctx.inspection = inspection
     ctx.observer.onStateChange?.('compose_inspected')
     return undefined
@@ -124,7 +180,7 @@ const collectGuidedInputsStep: Step<AddRunContext, undefined, JibError> = {
   },
 }
 
-const resolveAppStep: Step<AddRunContext, boolean, JibError> = {
+const resolveAppStep: Step<AddRunContext, undefined, JibError> = {
   name: 'resolved app',
   async up(ctx) {
     const finalApp = await addBuildResolvedApp(
@@ -143,22 +199,7 @@ const resolveAppStep: Step<AddRunContext, boolean, JibError> = {
     }
     ctx.finalApp = finalApp
     ctx.observer.onStateChange?.('app_resolved')
-    return (
-      ctx.finalApp.compose?.includes(
-        pathsManagedComposePath(ctx.params.paths, ctx.params.appName),
-      ) ?? false
-    )
-  },
-  async down(ctx, managedComposeWritten) {
-    if (!managedComposeWritten) {
-      return undefined
-    }
-    try {
-      await rm(pathsManagedComposePath(ctx.params.paths, ctx.params.appName), { force: true })
-      return undefined
-    } catch (error) {
-      return errorsToJibError(error)
-    }
+    return undefined
   },
 }
 
@@ -183,6 +224,15 @@ const confirmPlanStep: Step<AddRunContext, undefined, JibError> = {
 const writeConfigStep: Step<AddRunContext, undefined, JibError> = {
   name: 'config',
   async up(ctx) {
+    const current = await configLoad(ctx.params.configFile)
+    if (current instanceof Error) {
+      return current
+    }
+    if (!isDeepStrictEqual(current, ctx.params.cfg)) {
+      return new ValidationError(
+        'Configuration changed during inspection. Retry add with the current config.',
+      )
+    }
     const finalCfg = {
       ...ctx.params.cfg,
       apps: { ...ctx.params.cfg.apps, [ctx.params.appName]: ctx.finalApp },
@@ -196,66 +246,42 @@ const writeConfigStep: Step<AddRunContext, undefined, JibError> = {
   },
   async down(ctx) {
     const current = await configLoad(ctx.params.configFile)
-    const loaded = current instanceof Error ? ctx.params.cfg : current
     if (current instanceof Error) {
-      ctx.log.warn(`config cleanup load: ${current.message}; falling back to original snapshot`)
+      return current
     }
-    const rollbackApps = { ...loaded.apps }
+    if (!isDeepStrictEqual(current.apps[ctx.params.appName], ctx.finalApp)) {
+      return new ValidationError(
+        'App configuration changed during add rollback. Check the app before retrying.',
+      )
+    }
+    const rollbackApps = { ...current.apps }
     delete rollbackApps[ctx.params.appName]
     return await configWrite(ctx.params.configFile, {
-      ...loaded,
+      ...current,
       apps: rollbackApps,
     })
   },
 }
 
-/** Writes add-flow secrets and removes newly written keys when the flow rolls back. */
-const writeSecretsStep: Step<AddRunContext, string[], JibError> = {
+const writeSecretsStep: Step<AddRunContext, undefined, JibError> = {
   name: 'secrets',
   async up(ctx) {
-    const keys: string[] = []
-    for (const { key, value } of ctx.guided.configEntries) {
-      try {
-        const error = await secretsUpsert(
-          ctx.params.paths.secretsDir,
-          ctx.params.appName,
-          key,
-          value,
-        )
-        if (!(error instanceof Error)) {
-          keys.push(key)
-          continue
-        }
-        await cleanupWrittenSecrets(ctx, keys)
-        return error
-      } catch (error) {
-        await cleanupWrittenSecrets(ctx, keys)
-        const message = error instanceof Error ? error.message : String(error)
-        return new InternalError(message, { cause: error })
-      }
+    const error = await secretsCreateApp(
+      ctx.params.paths.secretsDir,
+      ctx.params.appName,
+      ctx.guided.configEntries,
+    )
+    if (error) {
+      return error
     }
     ctx.secretsWritten = ctx.guided.configEntries.length
     ctx.observer.onStateChange?.('secrets_written')
-    return keys
-  },
-  async down(ctx, keys) {
-    await cleanupWrittenSecrets(ctx, keys)
     return undefined
   },
-}
-
-/** Removes keys written by this add attempt and logs best-effort cleanup failures. */
-async function cleanupWrittenSecrets(ctx: AddRunContext, keys: readonly string[]): Promise<void> {
-  for (const key of keys) {
-    try {
-      const error = await secretsRemove(ctx.params.paths.secretsDir, ctx.params.appName, key)
-      if (error instanceof Error) {
-        ctx.log.warn(`secret cleanup (${key}): ${error.message}`)
-      }
-    } catch (error) {
-      ctx.log.warn(
-        `secret cleanup (${key}): ${error instanceof Error ? error.message : String(error)}`,
-      )
+  async down(ctx) {
+    if (!ctx.secretsWritten) {
+      return undefined
     }
-  }
+    return secretsRemoveApp(ctx.params.paths.secretsDir, ctx.params.appName)
+  },
 }

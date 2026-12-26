@@ -17,7 +17,8 @@ export async function notificationsConfigure(
   ctx: NotificationsContext,
   input: NotificationsConfig & { botToken?: string },
 ) {
-  const parsed = NotificationsSchema.safeParse(input)
+  const { botToken, ...settings } = input
+  const parsed = NotificationsSchema.safeParse(settings)
   if (!parsed.success) {
     return new ValidationError(
       parsed.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join('\n'),
@@ -32,7 +33,7 @@ export async function notificationsConfigure(
     if (oldToken instanceof Error) {
       return oldToken
     }
-    const token = input.botToken?.trim() || oldToken
+    const token = botToken?.trim() || oldToken
     if (!token) {
       return new ValidationError('provide a bot token interactively or with --bot-token-file')
     }
@@ -54,7 +55,7 @@ export async function notificationsConfigure(
       if (current instanceof Error) {
         failure = current
       } else {
-        current.notifications = parsed.data
+        current.notifications = { ...current.notifications, ...parsed.data }
         failure = await configWrite(ctx.paths.configFile, current)
       }
     }

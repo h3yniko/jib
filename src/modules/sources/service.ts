@@ -1,7 +1,13 @@
 import { mkdir, rm } from 'node:fs/promises'
 import type { App, Config } from '@jib/config'
 import { InternalError, type JibError, NotFoundError, ValidationError } from '@jib/errors'
-import { type Paths, pathsDockerHubImage, pathsRepoPath, pathsIsExternalRepoURL } from '@jib/paths'
+import {
+  type Paths,
+  pathsPathExistsResult,
+  pathsDockerHubImage,
+  pathsRepoPath,
+  pathsIsExternalRepoURL,
+} from '@jib/paths'
 import { githubCleanLegacyOrigin } from './backend/github/remote-url.ts'
 import * as git from './git.ts'
 import { resolveSourceDriverResult } from './registry.ts'
@@ -54,7 +60,7 @@ export async function sourcesResolve(
     return driver
   }
 
-  const remote = await driver.resolve(cfg, app, paths)
+  const remote = await driver.resolve(cfg, app, paths, target.signal)
   if (remote instanceof Error) {
     return remote
   }
@@ -62,7 +68,7 @@ export async function sourcesResolve(
   const defaultBranch =
     target.branch || existing?.branch
       ? undefined
-      : await git.sourcesGitDefaultBranch(remote.url, remote.env)
+      : await git.sourcesGitDefaultBranch(remote.url, remote.env, target.signal)
   if (defaultBranch instanceof Error) {
     return defaultBranch
   }
@@ -132,11 +138,20 @@ export async function sourcesCloneForInspection(
   paths: Paths,
   target: SourceTarget,
 ): Promise<InspectionCheckout | JibError> {
+  const app = resolveTargetApp(cfg, target)
+  if (app instanceof Error) {
+    return app
+  }
+  const workdir = pathsRepoPath(paths, target.app, app.repo)
+  const exists = await pathsPathExistsResult(workdir)
+  if (exists instanceof Error) {
+    return exists
+  }
   const prepared = await sourcesSync(cfg, paths, target)
   if (prepared instanceof Error) {
     return prepared
   }
-  return { workdir: prepared.workdir }
+  return { ...prepared, created: !exists }
 }
 
 /** Resolves the remote SHA for a source target without mutating the local checkout. */
@@ -158,7 +173,7 @@ export async function sourcesProbe(
     return source
   }
   try {
-    const sha = await git.sourcesGitLsRemote(source.url, source.ref, source.env)
+    const sha = await git.sourcesGitLsRemote(source.url, source.ref, source.env, target.signal)
     if (sha instanceof Error) {
       return sha
     }

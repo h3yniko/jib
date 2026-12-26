@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict'
+import { mkdtemp, rm, writeFile, mkdir } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
+import { ConfigSchema } from '@jib/config'
+import { pathsGetPaths } from '@jib/paths'
 import { dockerParseContainerStatus } from '@/modules/docker/status.ts'
+import { statusCollectApps } from './collect.ts'
 import { statusFormatApp } from './report.ts'
 
 const backend = {
@@ -22,6 +28,8 @@ function summary(rows: unknown[]) {
   assert(!(containers instanceof Error))
   return statusFormatApp({
     name: 'demo',
+    missingServices: [],
+    stateUnavailable: false,
     containers,
     sha: '',
     lastDeploy: '',
@@ -61,4 +69,28 @@ void test('daily report still checks running services alongside successful jobs'
   for (const status of ['Up 1 minute (unhealthy)', 'Up 1 second (health: starting)']) {
     assert.match(summary([{ ...backend, Status: status }, migration]), /^⚠️/)
   }
+})
+
+void test('a broken state file and a missing service are scoped to their apps', async (testCtx) => {
+  const paths = pathsGetPaths(await mkdtemp(join(tmpdir(), 'jib-status-')))
+  testCtx.after(() => rm(paths.root, { recursive: true, force: true }))
+  await mkdir(paths.stateDir)
+  await writeFile(join(paths.stateDir, 'broken.json'), '{invalid')
+  const cfg = ConfigSchema.parse({
+    config_version: 3,
+    apps: {
+      broken: { repo: 'local' },
+      partial: { repo: 'local', services: ['backend', 'web'] },
+      ok: { repo: 'local', services: ['backend', 'backend-migrate'] },
+      implicit: { repo: 'local' },
+    },
+  })
+  const rows = await statusCollectApps(cfg, paths, async () =>
+    dockerParseContainerStatus([backend, migration, backend]),
+  )
+  const rendered = rows.map(statusFormatApp)
+  assert.match(rendered[0]!, /^⚠️ broken .*backend: running.*state unavailable/)
+  assert.match(rendered[1]!, /^⚠️ partial .*web: missing/)
+  assert.match(rendered[2]!, /^✅ ok/)
+  assert.match(rendered[3]!, /^✅ implicit/)
 })

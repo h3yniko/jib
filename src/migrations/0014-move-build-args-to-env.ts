@@ -20,7 +20,9 @@ export const m0014_move_build_args_to_env: JibMigration = {
 }
 
 /** Moves legacy build args to env files and removes obsolete config fields. */
-export async function moveBuildArgsToEnv(ctx: MigrationContext): Promise<JibError | undefined> {
+export async function moveBuildArgsToEnv(
+  ctx: Pick<MigrationContext, 'paths'>,
+): Promise<JibError | undefined> {
   const legacyApps = await readLegacyAppEnvFields(ctx.paths.configFile)
   if (legacyApps instanceof Error) {
     return legacyApps
@@ -36,9 +38,12 @@ export async function moveBuildArgsToEnv(ctx: MigrationContext): Promise<JibErro
 
   const { secretsDir } = ctx.paths
   for (const [appName, legacy] of legacyApps) {
-    if (!cfg.apps[appName]) {
+    const app = cfg.apps[appName]
+    if (!app) {
       continue
     }
+    delete app.build_args
+    delete app.env_file
     for (const [key, value] of Object.entries(legacy.buildArgs)) {
       const hasKey = await envFileHasKey(secretsDir, appName, key)
       if (hasKey instanceof Error) {
@@ -58,7 +63,7 @@ export async function moveBuildArgsToEnv(ctx: MigrationContext): Promise<JibErro
   return writeError instanceof Error ? writeError : undefined
 }
 
-/** Reads legacy env/build fields from raw YAML before the current schema strips unknown fields. */
+/** Reads legacy env/build fields from raw YAML before migrating them. */
 async function readLegacyAppEnvFields(
   configFile: string,
 ): Promise<Map<string, { buildArgs: Record<string, string> }> | InternalError> {

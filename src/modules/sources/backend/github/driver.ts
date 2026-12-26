@@ -32,10 +32,13 @@ export async function githubResolveSource(
   cfg: Config,
   app: App,
   paths: Paths,
+  signal?: AbortSignal,
 ): Promise<ResolvedDriverSource | JibError> {
   const external = pathsIsExternalRepoURL(app.repo)
   const auth =
-    !external && app.source ? await githubAuthRefresh(app.source, cfg, app, paths) : undefined
+    !external && app.source
+      ? await githubAuthRefresh({ cfg, paths, signal }, app.source, app)
+      : undefined
   if (auth instanceof Error) {
     return auth
   }

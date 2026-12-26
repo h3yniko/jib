@@ -1,16 +1,12 @@
 import { configLoad } from '@jib/config'
 import type { Paths } from '@jib/paths'
-import {
-  type AppStatus,
-  stateCollectApps,
-  stateCollectServices,
-  stateCollectSources,
-} from '@jib/state'
+import { sourcesCollectStatuses } from '@jib/sources'
 import {
   machineCollectStatus,
   machineFormatStatus,
   machineWarnings,
 } from '@/modules/machine/status.ts'
+import { type AppStatus, statusCollectApps, statusCollectServices } from './collect.ts'
 
 /** Collects one host/services/apps snapshot, shared by local status and daily delivery. */
 export async function statusCollectSnapshot(ctx: { paths: Paths }) {
@@ -20,16 +16,18 @@ export async function statusCollectSnapshot(ctx: { paths: Paths }) {
   }
   const [machine, services, sources, apps] = await Promise.all([
     machineCollectStatus(ctx),
-    stateCollectServices(cfg.modules.cloudflared === true),
-    stateCollectSources(cfg, ctx.paths),
-    stateCollectApps(cfg, ctx.paths),
+    statusCollectServices(cfg.modules.cloudflared === true),
+    sourcesCollectStatuses(cfg, ctx.paths),
+    statusCollectApps(cfg, ctx.paths),
   ])
   return { machine, services, sources, apps }
 }
 
-/** Renders the app summary while keeping each container's actual state visible. */
-export function statusFormatApp(app: AppStatus) {
-  const ok =
+/** Assess services independently of the most recent deployment attempt. */
+export function statusAppHealthy(app: AppStatus) {
+  return (
+    !app.stateUnavailable &&
+    !app.missingServices.length &&
     !app.containerError &&
     app.containers.some((container) => container.state === 'running') &&
     app.containers.every(
@@ -37,6 +35,9 @@ export function statusFormatApp(app: AppStatus) {
         container.completedJob ||
         (container.state === 'running' && !/unhealthy|health: starting/i.test(container.status)),
     )
+  )
+}
+export function statusFormatApp(app: AppStatus) {
   const state = app.containerError
     ? 'unknown'
     : app.containers.length === 0
@@ -44,7 +45,11 @@ export function statusFormatApp(app: AppStatus) {
       : app.containers
           .map((container) => `${container.service}: ${container.state} (${container.status})`)
           .join(', ')
-  return `${ok ? '✅' : '⚠️'} ${app.name} — ${state}`
+  const details = [state, ...app.missingServices.map((name) => name + ': missing')]
+  if (app.stateUnavailable) {
+    details.push('deployment state unavailable')
+  }
+  return `${statusAppHealthy(app) ? '✅' : '⚠️'} ${app.name} — ${details.join(', ')}`
 }
 
 /** Produces a concise, plain-text report without claiming running containers are healthy. */
@@ -77,18 +82,14 @@ export async function statusCreateDailyReport(ctx: { paths: Paths }, timezone: s
     '',
     'Apps',
   ]
-  if (apps instanceof Error) {
-    lines.push('⚠️ App status unavailable; run jib status on the server')
-  } else {
-    for (const app of apps) {
-      lines.push(statusFormatApp(app))
-      if (app.lastDeploy) {
-        lines.push(`  Last deploy: ${app.lastDeployStatus} · ${app.lastDeploy}`)
-      }
+  for (const app of apps) {
+    lines.push(statusFormatApp(app))
+    if (app.lastDeploy) {
+      lines.push(`  Last attempt: ${app.lastDeployStatus} · ${app.lastDeploy}`)
     }
-    if (apps.length === 0) {
-      lines.push('(none)')
-    }
+  }
+  if (!apps.length) {
+    lines.push('(none)')
   }
   return lines.join('\n')
 }

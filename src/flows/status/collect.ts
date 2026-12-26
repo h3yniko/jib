@@ -1,10 +1,8 @@
 import type { Config } from '@jib/config'
 import { dockerCollectContainerStatus, type DockerContainerStatus } from '@jib/docker'
-import { InternalError } from '@jib/errors'
 import type { Paths } from '@jib/paths'
-import { type SourceStatus, sourcesCollectStatuses } from '@jib/sources'
+import { stateEmpty, stateLoad } from '@jib/state'
 import { $ } from '@/libs/shell'
-import { stateLoad } from './store.ts'
 
 export interface ServiceStatus {
   name: string
@@ -21,6 +19,8 @@ export interface AppStatus {
   lastDeployStatus: string
   containers: ContainerStatus[]
   containerError?: string
+  missingServices: string[]
+  stateUnavailable: boolean
   domains: { host: string; port?: number | undefined }[]
 }
 
@@ -28,17 +28,17 @@ const WATCHER_SERVICE = 'jib-watcher'
 const CLOUDFLARED_SERVICE = 'jib-cloudflared'
 
 /** Returns the systemd units managed by the status screen. */
-export function stateManagedServiceNames(hasCloudflared: boolean): string[] {
+export function statusManagedServiceNames(hasCloudflared: boolean): string[] {
   return hasCloudflared ? [WATCHER_SERVICE, CLOUDFLARED_SERVICE] : [WATCHER_SERVICE]
 }
 
 /** Reads `systemctl is-active` for the managed units and normalizes the result. */
-export async function stateCollectServices(hasCloudflared: boolean): Promise<ServiceStatus[]> {
-  return Promise.all(stateManagedServiceNames(hasCloudflared).map(checkUnit))
+export async function statusCollectServices(hasCloudflared: boolean): Promise<ServiceStatus[]> {
+  return Promise.all(statusManagedServiceNames(hasCloudflared).map(checkUnit))
 }
 
 /** Normalizes `systemctl is-active` output into a stable display string. */
-export function stateNormalizeUnitStatus(output: string, exitCode: number): string {
+export function statusNormalizeUnitStatus(output: string, exitCode: number): string {
   const raw = output.trim()
   if (!raw) {
     return exitCode === 0 ? 'unknown' : 'unavailable'
@@ -51,31 +51,33 @@ async function checkUnit(name: string): Promise<ServiceStatus> {
   try {
     const result = await $`systemctl is-active ${name}`
     const output = result.stdout || result.stderr
-    const status = stateNormalizeUnitStatus(output, result.exitCode ?? 1)
+    const status = statusNormalizeUnitStatus(output, result.exitCode ?? 1)
     return { name, active: status === 'active', status }
   } catch {
     return { name, active: false, status: 'unavailable' }
   }
 }
 
-/** Collects source-driver status rows for the status screen. */
-export async function stateCollectSources(cfg: Config, paths: Paths): Promise<SourceStatus[]> {
-  return sourcesCollectStatuses(cfg, paths)
-}
-
-/** Collects app status rows, returning a typed error if app state is unreadable. */
-export async function stateCollectApps(
+/** A damaged state file must not hide Docker observations or other apps. */
+export async function statusCollectApps(
   cfg: Config,
   paths: Paths,
-): Promise<AppStatus[] | InternalError> {
+  collect = dockerCollectContainerStatus,
+): Promise<AppStatus[]> {
   const results: AppStatus[] = []
   for (const [name, app] of Object.entries(cfg.apps)) {
-    const state = await stateLoad(paths.stateDir, name)
-    if (state instanceof Error) {
-      return state
-    }
-    const containers = await dockerCollectContainerStatus(name)
+    const loaded = await stateLoad(paths.stateDir, name)
+    const state = loaded instanceof Error ? stateEmpty(name) : loaded
+    const containers = await collect(name)
+    const observed = new Set(
+      containers instanceof Error ? [] : containers.map((row) => row.service),
+    )
     results.push({
+      stateUnavailable: loaded instanceof Error,
+      missingServices:
+        containers instanceof Error
+          ? []
+          : (app.services ?? []).filter((service) => !observed.has(service)),
       name,
       sha: state.deployed_sha,
       lastDeploy: state.last_deploy,

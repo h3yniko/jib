@@ -3,7 +3,6 @@ import type { App } from '@jib/config'
 import {
   type ComposeInspection,
   dockerDiscoverComposeFiles,
-  dockerFindUnsafeBindMounts,
   dockerInspectComposeApp,
 } from '@jib/docker'
 import { type JibError, ValidationError, errorsToJibError } from '@jib/errors'
@@ -15,10 +14,11 @@ import { addCanScaffoldCompose, addScaffoldComposeFromDockerfile } from './compo
 export async function addInspectCompose(
   draftApp: App,
   workdir: string,
+  target: string,
 ): Promise<ComposeInspection | JibError> {
   let compose = draftApp.compose
   for (;;) {
-    const inspection = inspectComposeOnce(workdir, compose)
+    const inspection = dockerInspectComposeApp(workdir, compose)
     if (!(inspection instanceof Error)) {
       if (cliIsDebugEnabled()) {
         consola.info(`compose files: ${inspection.composeFiles.join(', ')}`)
@@ -26,7 +26,7 @@ export async function addInspectCompose(
       }
       return inspection
     }
-    const nextCompose = await promptComposePaths(inspection, workdir, compose)
+    const nextCompose = await promptComposePaths(inspection, workdir, compose, target)
     if (nextCompose instanceof Error) {
       return nextCompose
     }
@@ -39,6 +39,7 @@ async function promptComposePaths(
   error: JibError,
   workdir: string,
   compose: string[] | undefined,
+  target: string,
 ): Promise<string[] | JibError> {
   if (!(error instanceof ValidationError) || !tuiIsInteractive()) {
     return handleComposeError(error, workdir, compose)
@@ -47,14 +48,14 @@ async function promptComposePaths(
   tuiNote(composeNotFoundMessage(workdir, compose), 'Compose file')
   if ((!compose || compose.length === 0) && addCanScaffoldCompose(workdir)) {
     const confirm = await tuiPromptConfirmResult({
-      message: 'Generate a minimal docker-compose.generated.yml from the repo Dockerfile?',
+      message: 'Generate a minimal managed Compose file from the repo Dockerfile?',
       initialValue: true,
     })
     if (confirm instanceof Error) {
       return confirm
     }
     if (confirm) {
-      const generated = addScaffoldComposeFromDockerfile(workdir)
+      const generated = addScaffoldComposeFromDockerfile(workdir, target)
       if (generated instanceof Error) {
         return generated
       }
@@ -110,28 +111,4 @@ function composeNotFoundMessage(workdir: string, compose?: string[]): string {
     lines.push(`Detected compose-like files: ${discovered.join(', ')}`)
   }
   return lines.join('\n')
-}
-
-/** Runs the non-interactive compose parse and bind-mount validation checks. */
-function inspectComposeOnce(
-  workdir: string,
-  compose: string[] | undefined,
-): ComposeInspection | CliError | ValidationError {
-  const inspection = dockerInspectComposeApp(workdir, compose)
-  if (inspection instanceof Error) {
-    return inspection
-  }
-  const bindMounts = dockerFindUnsafeBindMounts(workdir, inspection.composeFiles)
-  if (bindMounts.length > 0) {
-    return new CliError(
-      'compose_inspection_failed',
-      `host bind mounts are not supported by jib add: ${bindMounts
-        .map((mount) => `${mount.service} -> ${mount.source}`)
-        .join(', ')}`,
-      {
-        hint: 'replace bind mounts with named volumes so app storage stays isolated per jib app',
-      },
-    )
-  }
-  return inspection
 }

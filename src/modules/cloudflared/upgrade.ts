@@ -1,20 +1,12 @@
-import { setTimeout as delay } from 'node:timers/promises'
 import { InternalError } from '@jib/errors'
-import { $ } from '@/libs/shell'
-
-const primary = 'jib-cloudflared-cloudflared-1'
+import {
+  CLOUDFLARED_PRIMARY as primary,
+  CLOUDFLARED_IMAGE as image,
+  cloudflaredReady as ready,
+  cloudflaredDocker as docker,
+  cloudflaredVersion as version,
+} from './runtime.ts'
 const replica = 'jib-cloudflared-upgrade'
-const image = 'cloudflare/cloudflared:latest'
-
-async function version(name?: string) {
-  const result = name
-    ? await $`docker exec ${name} cloudflared --version`
-    : await $`docker run --rm --network none ${image} --version`
-  if (result.exitCode === 0) {
-    return /cloudflared version (\d+\.\d+\.\d+)\b/.exec(result.stdout)?.[1]
-  }
-}
-
 export async function cloudflaredCheckUpdate() {
   const current = await version(primary)
   if (!current) {
@@ -35,34 +27,6 @@ export async function cloudflaredCheckUpdate() {
     return new InternalError('Cloudflare release lookup failed', { cause })
   }
   return new InternalError('Cloudflare release version unavailable')
-}
-
-// Host networking assigns each replica a different metrics port.
-async function ready(name: string, expected: string) {
-  for (let attempt = 0; attempt < 30; attempt++) {
-    await delay(1000)
-    const logs = await $`docker logs --tail 200 ${name} 2>&1`
-    const port = /Starting metrics server on [^ ]+:(\d+)\/metrics/.exec(logs.stdout)?.[1]
-    if (!port || !logs.stdout.includes('Registered tunnel connection')) {
-      continue
-    }
-    try {
-      const response = await fetch(`http://127.0.0.1:${port}/ready`, {
-        signal: AbortSignal.timeout(1000),
-        redirect: 'error',
-      })
-      if (response.status === 200 && (await version(name)) === expected) {
-        return true
-      }
-    } catch {
-      // Metrics may still be starting.
-    }
-  }
-  return false
-}
-
-async function docker(args: string[]) {
-  return (await $`docker ${args}`).exitCode === 0
 }
 
 export async function cloudflaredUpgrade(

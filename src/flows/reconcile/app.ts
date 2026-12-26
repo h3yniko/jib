@@ -1,5 +1,10 @@
 import type { Config } from '@jib/config'
-import { dockerAllHealthy, dockerCheckHealth, dockerComposeFor } from '@jib/docker'
+import {
+  dockerAllHealthy,
+  dockerCheckHealth,
+  dockerComposeFor,
+  dockerSyncOverride,
+} from '@jib/docker'
 import {
   InternalError,
   type JibError,
@@ -9,8 +14,8 @@ import {
 } from '@jib/errors'
 import { ingressApplyApp } from '@jib/ingress'
 import type { Paths } from '@jib/paths'
+import { secretsLinkEnv } from '@jib/secrets'
 import { stateLoad, stateSave } from '@jib/state'
-import { deployLinkSecrets, deploySyncOverride } from '@/modules/deploy/support.ts'
 import { reconcileDesiredState } from './desired.ts'
 
 interface ReconcileContext {
@@ -21,12 +26,13 @@ interface ReconcileInput {
   app: string
   workdir: string
   rebuild: boolean
+  beforeUp?: () => void
   emit?: (step: string, message: string) => void
 }
 
 const defaultDeps = {
-  syncOverride: deploySyncOverride,
-  linkSecrets: deployLinkSecrets,
+  syncOverride: dockerSyncOverride,
+  linkSecrets: secretsLinkEnv,
   composeFor: dockerComposeFor,
   load: stateLoad,
   save: stateSave,
@@ -92,6 +98,7 @@ export async function reconcileApp(
         ? 'recreating containers'
         : 'applying changed container configuration',
     )
+    input.beforeUp?.()
     const upError = await compose.up({ services: appCfg.services ?? [], noBuild: true })
     if (upError) {
       return upError

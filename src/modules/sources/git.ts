@@ -40,6 +40,7 @@ async function run(
   args: string[],
   env: GitEnv = {},
   dir?: string,
+  signal?: AbortSignal,
 ): Promise<ShellOutput | InternalError> {
   const { httpsAuth, ...overrides } = env
   const mergedEnv = { ...process.env, ...overrides } as Record<string, string>
@@ -70,7 +71,15 @@ async function run(
     }
   }
   try {
-    const result = await $({ env: mergedEnv, quiet: true })`${command}`
+    if (signal?.aborted) {
+      return new InternalError('Git probe cancelled')
+    }
+    const result = await $({
+      env: mergedEnv,
+      quiet: true,
+      ...(args[0] === 'ls-remote' ? { timeout: '30s' as const } : {}),
+      ...(signal ? { signal } : {}),
+    })`${command}`
     if (httpsAuth) {
       const redact = (text: string) =>
         text.replaceAll(encoded, '[redacted]').replaceAll(httpsAuth.token, '[redacted]')
@@ -162,8 +171,9 @@ export async function sourcesGitLsRemote(
   url: string,
   ref = 'HEAD',
   env: GitEnv = {},
+  signal?: AbortSignal,
 ): Promise<string | InternalError> {
-  const result = await run(['ls-remote', url, ref], env)
+  const result = await run(['ls-remote', url, ref], env, undefined, signal)
   const failure = commandFailure(result, 'git ls-remote')
   if (failure) {
     return failure
@@ -179,8 +189,9 @@ export async function sourcesGitLsRemote(
 export async function sourcesGitDefaultBranch(
   url: string,
   env: GitEnv = {},
+  signal?: AbortSignal,
 ): Promise<string | InternalError | undefined> {
-  const result = await run(['ls-remote', '--symref', url, 'HEAD'], env)
+  const result = await run(['ls-remote', '--symref', url, 'HEAD'], env, undefined, signal)
   const failure = commandFailure(result, 'git ls-remote --symref')
   if (failure) {
     return failure

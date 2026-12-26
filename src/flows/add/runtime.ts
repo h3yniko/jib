@@ -1,5 +1,5 @@
 import { CliError } from '@jib/cli'
-import type { App, Config } from '@jib/config'
+import type { Config } from '@jib/config'
 import { NotFoundError, type JibError } from '@jib/errors'
 import type { Paths } from '@jib/paths'
 import { consola } from 'consola'
@@ -50,13 +50,16 @@ export function addNormalizeDeployError(error: unknown, app: string, configFile:
 
 /** Removes an app created by a failed add attempt, treating a missing app as already rolled back. */
 export async function addRollbackApp(
-  paths: Paths,
+  { paths, cfg: originalCfg }: { paths: Paths; cfg: Config },
   app: string,
-  originalCfg: Config,
-  finalApp: App,
+  added: AddFlowResult,
+  attemptedUp: boolean,
 ): Promise<JibError | undefined> {
-  const cfg = { ...originalCfg, apps: { ...originalCfg.apps, [app]: finalApp } }
-  const result = await removeApp({ paths, cfg }, app)
+  const cfg = { ...originalCfg, apps: { ...originalCfg.apps, [app]: added.finalApp } }
+  const result = await removeApp(
+    { paths, cfg, rollback: { createdCheckout: added.createdCheckout, attemptedUp } },
+    app,
+  )
   return result instanceof NotFoundError ? undefined : result
 }
 

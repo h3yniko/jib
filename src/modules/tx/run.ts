@@ -1,4 +1,4 @@
-import type { JibError } from '@jib/errors'
+import { type JibError, errorsToJibError } from '@jib/errors'
 import { loggingCreateLogger } from '@jib/logging'
 
 /** Cancellation contract checked before and after each transactional step. */
@@ -26,7 +26,7 @@ export async function txRunSteps<
     signal: CancelSignal
     cancelled: () => Err
   },
-): Promise<undefined | Err> {
+): Promise<undefined | JibError> {
   const { signal, cancelled } = options
   const done: Array<{ step: Step<Ctx, unknown, Err, RollbackErr>; state: unknown }> = []
 
@@ -35,9 +35,14 @@ export async function txRunSteps<
       return rollback(ctx, done, cancelled())
     }
 
-    const state = await step.up(ctx, signal)
+    let state: unknown
+    try {
+      state = await step.up(ctx, signal)
+    } catch (error) {
+      return rollback(ctx, done, errorsToJibError(error))
+    }
     if (state instanceof Error) {
-      return rollback(ctx, done, state as Err)
+      return rollback(ctx, done, errorsToJibError(state))
     }
 
     done.push({ step, state })
@@ -49,8 +54,8 @@ export async function txRunSteps<
 async function rollback<Ctx, Err extends JibError, RollbackErr extends JibError = JibError>(
   ctx: Ctx,
   done: ReadonlyArray<{ step: Step<Ctx, unknown, Err, RollbackErr>; state: unknown }>,
-  error: Err,
-): Promise<Err> {
+  error: JibError,
+): Promise<JibError> {
   const log = loggingCreateLogger('tx')
   for (const { step, state } of [...done].reverse()) {
     if (!step.down) {

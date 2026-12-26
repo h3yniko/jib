@@ -29,7 +29,6 @@ export async function addRunCommand(args: AddCommandArgs) {
     return loaded
   }
   const { cfg, paths, appName, source, inputs } = loaded
-  const interrupt = addTrapInterrupt()
   const preflight = await sourcesPreflightSelection(
     { cfg, paths },
     {
@@ -48,6 +47,8 @@ export async function addRunCommand(args: AddCommandArgs) {
     ...(preflight.source ? { source: preflight.source } : {}),
   }
   const inspection = addCreateInspectionObserver()
+  let attemptedUp = false
+  const interrupt = addTrapInterrupt()
 
   try {
     const sequence = await addRunSequence(
@@ -84,9 +85,16 @@ export async function addRunCommand(args: AddCommandArgs) {
             cfg: { ...preflight.cfg, apps: { ...preflight.cfg.apps, [appName]: result.finalApp } },
             paths,
           },
-          { app: appName, trigger: 'manual' },
+          {
+            app: appName,
+            trigger: 'manual',
+            inspectedSha: result.inspectedSha,
+            beforeUp: () => {
+              attemptedUp = true
+            },
+          },
         ),
-      (result) => addRollbackApp(paths, appName, preflight.cfg, result.finalApp),
+      (result) => addRollbackApp({ paths, cfg: preflight.cfg }, appName, result, attemptedUp),
       interrupt,
     )
     if (sequence instanceof CancelledError) {

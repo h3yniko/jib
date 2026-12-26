@@ -5,6 +5,7 @@ import type { Paths } from '@jib/paths'
 import type { GitEnv } from './git.ts'
 
 export interface SourceTarget {
+  signal?: AbortSignal | undefined
   app: string
   repo?: string | undefined
   branch?: string | undefined
@@ -16,8 +17,8 @@ export interface PreparedSource {
   sha: string
 }
 
-export interface InspectionCheckout {
-  workdir: string
+export interface InspectionCheckout extends PreparedSource {
+  created: boolean
 }
 
 export interface SourceProbe {
@@ -72,8 +73,13 @@ export interface SourceSetupContext {
 export interface SourceDriver {
   name: string
   setupLabel?: string
-  setup?: (ctx: SourceSetupContext) => Promise<string | null>
-  resolve(cfg: Config, app: App, paths: Paths): Promise<ResolvedDriverSource | JibError>
+  setup?: (ctx: SourceSetupContext) => Promise<string | JibError | null>
+  resolve(
+    cfg: Config,
+    app: App,
+    paths: Paths,
+    signal?: AbortSignal,
+  ): Promise<ResolvedDriverSource | JibError>
   supportsRepo(repo: string): boolean
   isAuthFailure(error: unknown): boolean
   describe(source: Source): string

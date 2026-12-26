@@ -1,5 +1,4 @@
-config_version: 2
-certbot_email: you@example.com
+config_version: 3
 
 apps:
   # FE + BE + DB with persistent volume
@@ -7,15 +6,17 @@ apps:
     repo: org/fullstack
     branch: main
     compose: docker-compose.yml
-    strategy: restart
     health:
       - path: /health
         port: 3000
-    warmup: "5s"
     domains:
       - host: example.com
+        service: web
+        container_port: 80
         port: 8080
       - host: api.example.com
+        service: api
+        container_port: 3000
         port: 3000
 
   # Background worker that polls the fullstack API
@@ -23,13 +24,13 @@ apps:
     repo: org/worker
     branch: main
     compose: docker-compose.yml
-    strategy: restart
     health:
       - path: /health
         port: 4000
-    warmup: "3s"
     domains:
       - host: worker.example.com
+        service: worker
+        container_port: 4000
         port: 4000
 
   # App with secrets injected via .env symlink
@@ -37,14 +38,13 @@ apps:
     repo: org/secretapp
     branch: main
     compose: docker-compose.yml
-    strategy: restart
-    secrets_env: true
     health:
       - path: /health
         port: 6000
-    warmup: "2s"
     domains:
       - host: secret.example.com
+        service: app
+        container_port: 6000
         port: 6000
 
   # App with a Compose migration dependency
@@ -52,14 +52,14 @@ apps:
     repo: org/hookapp
     branch: main
     compose: docker-compose.yml
-    strategy: restart
     services: [app]
     health:
       - path: /
         port: 7000
-    warmup: "2s"
     domains:
       - host: hook.example.com
+        service: app
+        container_port: 7000
         port: 7000
 
   # App using compose overlay (base + prod)
@@ -69,42 +69,25 @@ apps:
     compose:
       - docker-compose.yml
       - docker-compose.prod.yml
-    strategy: restart
     health:
       - path: /
         port: 9000
-    warmup: "2s"
     domains:
       - host: multi.example.com
+        service: app
+        container_port: 9000
         port: 9000
-
-  # App with mixed ingress (public via tunnel, admin via tailscale)
-  mixedingress:
-    repo: org/mixedingress
-    branch: main
-    compose: docker-compose.yml
-    strategy: restart
-    health:
-      - path: /health
-        port: 5000
-    domains:
-      - host: app.example.com
-        port: 5000
-        ingress: cloudflare-tunnel
-      - host: admin.example.com
-        port: 5000
-        ingress: tailscale
 
   # App whose compose can read build-time values from secrets/buildargapp/.env
   buildargapp:
     repo: org/buildargapp
     branch: main
     compose: docker-compose.yml
-    strategy: restart
     health:
       - path: /
         port: 9100
-    warmup: "2s"
     domains:
       - host: build.example.com
+        service: app
+        container_port: 9100
         port: 9100

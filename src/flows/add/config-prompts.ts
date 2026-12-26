@@ -34,7 +34,7 @@ export async function addPromptForConfig(
       'Detected app variables from Compose',
     )
     const useRecommended = await tuiPromptConfirmResult({
-      message: 'Use these runtime/build placements for the app variables?',
+      message: 'Use these runtime and build hints in the summary?',
       initialValue: true,
     })
     if (useRecommended instanceof Error) {
@@ -44,7 +44,7 @@ export async function addPromptForConfig(
       const scope = useRecommended
         ? detectedScope
         : await tuiPromptSelectResult({
-            message: `How should ${key} be used for this app?`,
+            message: `How should the summary label ${key}?`,
             options: [...new Set([detectedScope, 'runtime', 'build', 'both'] as const)].map(
               (value) => ({
                 value,

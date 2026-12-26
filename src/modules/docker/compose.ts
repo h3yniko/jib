@@ -6,6 +6,7 @@ export interface ComposeConfig {
   app: string
   dir: string
   files: string[]
+  projectDirectory?: string
   envFile?: string
   override?: string
   /** Injected exec, defaults to zx-backed docker execution — tests pass a stub. */
@@ -15,25 +16,20 @@ export interface ComposeConfig {
 export interface UpOptions {
   services?: string[]
   noBuild?: boolean
-  buildArgs?: Record<string, string>
   quiet?: boolean
 }
 
 interface DownOptions {
   quiet?: boolean
-  removeOrphans?: boolean
 }
 
 export interface DockerCompose {
   cfg: ComposeConfig
   projectName(): string
   baseArgs(): string[]
-  build(
-    buildArgs?: Record<string, string>,
-    opts?: { quiet?: boolean },
-  ): Promise<InternalError | undefined>
+  build(): Promise<InternalError | undefined>
   up(opts?: UpOptions): Promise<InternalError | undefined>
-  down(removeVolumes?: boolean, opts?: DownOptions): Promise<InternalError | undefined>
+  down(opts?: DownOptions): Promise<InternalError | undefined>
   exec(service: string, cmd: string[]): Promise<InternalError | undefined>
   run(service: string, cmd: string[]): Promise<InternalError | undefined>
   logs(
@@ -41,7 +37,6 @@ export interface DockerCompose {
     opts?: { follow?: boolean; tail?: number },
   ): Promise<InternalError | undefined>
   resolvedConfig(): Promise<Record<string, unknown> | InternalError>
-  ps(): Promise<ExecResult | InternalError>
 }
 
 /** Shared project-name mapping for Compose execution and status queries. */
@@ -55,35 +50,32 @@ export function dockerCreateCompose(cfg: ComposeConfig): DockerCompose {
 
   function baseArgs(includeOverride = true): string[] {
     const args = ['compose', '-p', dockerProjectName(cfg.app)]
+    if (cfg.projectDirectory) {
+      args.push('--project-directory', cfg.projectDirectory)
+    }
     for (const file of cfg.files) {
       args.push('-f', file)
     }
     if (includeOverride && cfg.override && existsSync(cfg.override)) {
       args.push('-f', cfg.override)
     }
+    if (cfg.envFile) {
+      args.push('--env-file', cfg.envFile)
+    }
     return args
-  }
-
-  function envArgs(): string[] {
-    return cfg.envFile ? ['--env-file', cfg.envFile] : []
   }
 
   return {
     cfg,
     projectName: () => dockerProjectName(cfg.app),
     baseArgs,
-    async build(buildArgs: Record<string, string> = {}, opts: { quiet?: boolean } = {}) {
-      const args = ['docker', ...baseArgs(), ...envArgs(), 'build']
-      return runResult(cfg, runner, args, {
-        ...(Object.keys(buildArgs).length > 0 ? { env: buildArgs } : {}),
-        ...(opts.quiet ? { capture: true } : {}),
-      })
+    async build() {
+      return runResult(cfg, runner, ['docker', ...baseArgs(), 'build'])
     },
     async up(opts: UpOptions = {}) {
       const args = [
         'docker',
         ...baseArgs(),
-        ...envArgs(),
         'up',
         '-d',
         '--force-recreate',
@@ -91,39 +83,21 @@ export function dockerCreateCompose(cfg: ComposeConfig): DockerCompose {
         ...(opts.noBuild ? ['--no-build'] : []),
         ...(opts.services ?? []),
       ]
-      return runResult(cfg, runner, args, {
-        ...(opts.buildArgs && Object.keys(opts.buildArgs).length > 0
-          ? { env: opts.buildArgs }
-          : {}),
-        ...(opts.quiet ? { capture: true } : {}),
-      })
+      return runResult(cfg, runner, args, opts.quiet ? { capture: true } : {})
     },
-    async down(removeVolumes = false, opts: DownOptions = {}) {
-      // Full removal must tolerate a stale port override after a pull renamed services.
-      const args = ['docker', ...baseArgs(!opts.removeOrphans), ...envArgs(), 'down']
-      if (opts.removeOrphans) {
-        args.push('--remove-orphans')
-      }
-      if (removeVolumes) {
-        args.push('-v')
-      }
+    async down(opts: DownOptions = {}) {
+      // A pull may have renamed services. Tear down the entire app project, retaining volumes.
+      const args = ['docker', ...baseArgs(false), 'down', '--remove-orphans']
       return runResult(cfg, runner, args, opts.quiet ? { capture: true } : {})
     },
     async exec(service: string, cmd: string[]) {
-      return runResult(cfg, runner, ['docker', ...baseArgs(), 'exec', service, ...cmd], {
-        tty: true,
-      })
+      return runResult(cfg, runner, ['docker', ...baseArgs(), 'exec', service, ...cmd])
     },
     async run(service: string, cmd: string[]) {
-      return runResult(
-        cfg,
-        runner,
-        ['docker', ...baseArgs(), ...envArgs(), 'run', '--rm', service, ...cmd],
-        { tty: true },
-      )
+      return runResult(cfg, runner, ['docker', ...baseArgs(), 'run', '--rm', service, ...cmd])
     },
     async logs(service?: string, opts: { follow?: boolean; tail?: number } = {}) {
-      const args = ['docker', ...baseArgs(), ...envArgs(), 'logs']
+      const args = ['docker', ...baseArgs(), 'logs']
       if (opts.follow) {
         args.push('-f')
       }
@@ -139,14 +113,10 @@ export function dockerCreateCompose(cfg: ComposeConfig): DockerCompose {
       return resolveComposeConfig(cfg, runner, [
         'docker',
         ...baseArgs(),
-        ...envArgs(),
         'config',
         '--format',
         'json',
       ])
-    },
-    async ps() {
-      return captureResult(cfg, runner, ['docker', ...baseArgs(), 'ps', '--format', 'json'])
     },
   }
 }
@@ -156,7 +126,7 @@ async function runResult(
   cfg: ComposeConfig,
   runner: DockerExec,
   args: string[],
-  opts: { env?: Record<string, string>; tty?: boolean; capture?: boolean } = {},
+  opts: { capture?: boolean } = {},
 ): Promise<InternalError | undefined> {
   try {
     const result = await runner(args, { cwd: cfg.dir, ...opts })

@@ -1,10 +1,6 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { copyFile, mkdir } from 'node:fs/promises'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { InternalError } from '@jib/errors'
-import { type Paths, pathsManagedComposePath } from '@jib/paths'
-
-export const GENERATED_COMPOSE_FILE = 'docker-compose.generated.yml'
 
 /** Returns whether a repo has the Dockerfile needed to scaffold a compose file. */
 export function addCanScaffoldCompose(workdir: string): boolean {
@@ -14,38 +10,22 @@ export function addCanScaffoldCompose(workdir: string): boolean {
 /** Creates a minimal generated compose file from the repo Dockerfile when one is available. */
 export function addScaffoldComposeFromDockerfile(
   workdir: string,
+  target: string,
 ): string | InternalError | undefined {
   if (!addCanScaffoldCompose(workdir)) {
     return undefined
   }
   try {
     const dockerfile = readFileSync(join(workdir, 'Dockerfile'), 'utf8')
-    writeFileSync(
-      join(workdir, GENERATED_COMPOSE_FILE),
-      addRenderGeneratedCompose(addParseDockerfileExpose(dockerfile)),
-    )
-    return GENERATED_COMPOSE_FILE
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
-    return new InternalError(`scaffold compose file: ${message}`, { cause: error })
-  }
-}
-
-/** Copies a generated compose file to jib-managed storage and returns its path or a typed error. */
-export async function addPersistGeneratedCompose(
-  paths: Paths,
-  app: string,
-  workdir: string,
-): Promise<string | InternalError> {
-  const source = join(workdir, GENERATED_COMPOSE_FILE)
-  const target = pathsManagedComposePath(paths, app)
-  try {
-    await mkdir(dirname(target), { recursive: true, mode: 0o750 })
-    await copyFile(source, target)
+    mkdirSync(dirname(target), { recursive: true, mode: 0o750 })
+    writeFileSync(target, addRenderGeneratedCompose(addParseDockerfileExpose(dockerfile)), {
+      flag: 'wx',
+      mode: 0o640,
+    })
     return target
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
-    return new InternalError(`persist generated compose: ${message}`, { cause: error })
+    return new InternalError(`scaffold compose file: ${message}`, { cause: error })
   }
 }
 

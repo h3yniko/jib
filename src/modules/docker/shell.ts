@@ -11,48 +11,11 @@ export interface ExecParts {
   cmd: string[]
 }
 
-/** Parses raw `jib exec` argv while preserving `--` passthrough for the container command. */
-export function dockerParseExecArgs(raw: string[]): ExecParts | ValidationError {
-  if (raw.length === 0) {
-    return new ValidationError('missing app name — usage: jib exec <app> [service] -- <cmd>')
-  }
-  const [app, ...rest] = raw
-  const dash = rest.indexOf('--')
-  if (dash === -1) {
-    if (rest.length === 0) {
-      return new ValidationError(
-        'command required after app — usage: jib exec <app> [service] -- <cmd>',
-      )
-    }
-    return { app: app as string, service: rest[0] as string, cmd: rest.slice(1) }
-  }
-  const before = rest.slice(0, dash)
-  const after = rest.slice(dash + 1)
-  if (after.length === 0) {
-    return new ValidationError(
-      'command required after app — usage: jib exec <app> [service] -- <cmd>',
-    )
-  }
-  return { app: app as string, service: (before[0] ?? '') as string, cmd: after }
-}
-
-/** Parses raw `jib run` argv while preserving `--` passthrough for the container command. */
-export function dockerParseRunArgs(raw: string[]): ExecParts | ValidationError {
-  if (raw.length === 0) {
-    return new ValidationError('missing app name — usage: jib run <app> [service] [-- <cmd>]')
-  }
-  const [app, ...rest] = raw
-  const dash = rest.indexOf('--')
-  if (dash === -1) {
-    return { app: app as string, service: (rest[0] ?? '') as string, cmd: rest.slice(1) }
-  }
-  const before = rest.slice(0, dash)
-  const after = rest.slice(dash + 1)
-  return { app: app as string, service: (before[0] ?? '') as string, cmd: after }
-}
-
 /** Executes a command in an existing app container. */
 export async function dockerExecApp(parts: ExecParts): Promise<JibError | undefined> {
+  if (!parts.cmd.length) {
+    return new ValidationError('command required — usage: jib exec <app> [service] -- <cmd>')
+  }
   const resolved = await resolveShell(parts)
   if (resolved instanceof Error) {
     return resolved

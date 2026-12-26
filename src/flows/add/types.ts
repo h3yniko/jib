@@ -46,7 +46,12 @@ export interface AddFlowParams {
   signal?: { readonly cancelled: boolean }
 }
 
-export type AddFlowResult = { finalApp: App; secretsWritten: number }
+export type AddFlowResult = {
+  finalApp: App
+  secretsWritten: number
+  inspectedSha: string
+  createdCheckout: boolean
+}
 
 export interface AddResolveInput {
   appName: string

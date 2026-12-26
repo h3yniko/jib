@@ -10,6 +10,7 @@ export function watcherParsePollInterval(raw: string): number {
   return configParseDuration(raw) ?? 5 * 60_000
 }
 interface PollAppContext {
+  signal?: AbortSignal | undefined
   cfg: Config
   paths: Paths
 }
@@ -24,11 +25,14 @@ export async function watcherPollApp(
 ): Promise<JibError | undefined> {
   const { cfg, paths } = ctx
   const app = cfg.apps[appName]
-  if (!app || !app.repo || app.repo === 'local') {
+  if (ctx.signal?.aborted || !app || !app.repo || app.repo === 'local') {
     return
   }
   try {
-    const source = await deps.probe(cfg, paths, { app: appName })
+    const source = await deps.probe(cfg, paths, { app: appName, signal: ctx.signal })
+    if (ctx.signal?.aborted) {
+      return
+    }
     if (source instanceof Error) {
       return new InternalError(`probe ${appName}: ${source.message}`, { cause: source })
     }
@@ -37,7 +41,7 @@ export async function watcherPollApp(
     }
     const result = await deployRun(
       ctx,
-      { app: appName, trigger: 'auto', ref: source.sha },
+      { app: appName, trigger: 'auto', ref: source.sha, signal: ctx.signal },
       deps.operations,
     )
     if (result instanceof Error) {
@@ -53,19 +57,35 @@ export interface PollerDeps {
   paths: Paths
   getConfig: () => Promise<Config | JibError> | Config | JibError
   log: Logger
+  signal?: AbortSignal
+  pollApp?: typeof watcherPollApp
 }
 
-/** Runs one polling cycle, returning a config-read error when one occurs. */
-export async function watcherRunPollCycle(deps: PollerDeps): Promise<JibError | undefined> {
+/** One-shot callers receive failed app names. Continuous polling logs and retries the next cycle. */
+export async function watcherRunPollCycle(
+  deps: PollerDeps,
+  continuous = false,
+): Promise<JibError | undefined> {
   const cfg = await watcherGetConfig(deps)
   if (cfg instanceof Error) {
     return cfg
   }
+  const failed: string[] = []
   for (const name of Object.keys(cfg.apps)) {
-    const error = await watcherPollApp({ cfg, paths: deps.paths }, name)
+    if (deps.signal?.aborted) {
+      break
+    }
+    const error = await (deps.pollApp ?? watcherPollApp)(
+      { cfg, paths: deps.paths, signal: deps.signal },
+      name,
+    )
     if (error) {
+      failed.push(name)
       deps.log.warn(`${name}: poll error: ${error.message}`)
     }
+  }
+  if (failed.length && !continuous) {
+    return new InternalError(`Polling failed for ${failed.join(', ')}`)
   }
 }
 
@@ -82,10 +102,14 @@ export async function watcherRunPoller(
     if (abort.aborted) {
       return
     }
-    const cycle = await watcherRunPollCycle({
-      ...deps,
-      getConfig: () => cfg,
-    })
+    const cycle = await watcherRunPollCycle(
+      {
+        ...deps,
+        getConfig: () => cfg,
+        signal: abort,
+      },
+      true,
+    )
     if (cycle instanceof Error) {
       return cycle
     }

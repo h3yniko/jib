@@ -8,20 +8,26 @@ interface IngressSetArgs {
   maxBodySize?: string
 }
 
-const cliIngressCommands = [
-  {
-    command: 'ingress set',
-    describe: 'Configure ingress settings',
-    builder: {
-      'max-body-size': {
-        type: 'string',
-        demandOption: true,
-        description: 'Maximum accepted HTTP request body size, e.g. 10m or 25mb',
-      },
-    },
-    handler: cmdCreateHandler(ingressSetRunCommand),
-  },
-] satisfies CommandModule<Record<string, unknown>, IngressSetArgs>[]
+const cliIngressCommand = {
+  command: 'ingress',
+  describe: 'Manage ingress settings',
+  builder: (parser) =>
+    parser
+      .command({
+        command: 'set',
+        describe: 'Configure ingress settings',
+        builder: {
+          'max-body-size': {
+            type: 'string',
+            demandOption: true,
+            description: 'Maximum accepted HTTP request body size, e.g. 10m or 25mb',
+          },
+        },
+        handler: cmdCreateHandler<IngressSetArgs>(ingressSetRunCommand),
+      })
+      .demandCommand(1),
+  handler: () => undefined,
+} satisfies CommandModule
 
 /** Persists ingress settings and applies them to the current nginx ingress implementation. */
 async function ingressSetRunCommand(args: ArgumentsCamelCase<IngressSetArgs>) {
@@ -56,4 +62,4 @@ async function ingressSetRunCommand(args: ArgumentsCamelCase<IngressSetArgs>) {
   process.stdout.write(`ingress max body size set to ${normalized}\n`)
 }
 
-export default cliIngressCommands
+export default cliIngressCommand

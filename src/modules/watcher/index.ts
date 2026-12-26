@@ -6,9 +6,3 @@ export const manifest = {
 
 export { watcherInstallResult } from './install.ts'
 export { watcherUninstallResult } from './uninstall.ts'
-export {
-  watcherParsePollInterval,
-  watcherPollApp,
-  watcherRunPollCycle,
-  watcherRunPoller,
-} from './poller.ts'

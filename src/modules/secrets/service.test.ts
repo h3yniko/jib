@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { repairAppSecretPermissions } from '@/migrations/0016-repair-app-secret-permissions.ts'
-import { secretsRemove, secretsUpsert } from './service.ts'
+import { secretsCreateApp, secretsReadMasked, secretsRemove, secretsUpsert } from './service.ts'
 
 void test('app env edits replace the file and preserve shared access', async (ctx) => {
   const root = await mkdtemp(join(tmpdir(), 'jib-env-'))
@@ -77,4 +77,46 @@ void test('editing a symlinked env never copies the target into a shared file', 
   assert.ok((await secretsRemove(root, 'app', 'A')) instanceof Error)
   assert.ok((await lstat(env)).isSymbolicLink())
   assert.equal(await readFile(target, 'utf8'), 'A=one')
+})
+
+void test('CLI writes are literal single-line assignments and preserve other expressions', async (ctx) => {
+  const root = await mkdtemp(join(tmpdir(), 'jib-env-'))
+  ctx.after(() => rm(root, { recursive: true, force: true }))
+  await mkdir(join(root, 'app'))
+  const env = join(root, 'app', '.env')
+  const existing = 'EXISTING=${USER:-demo}\n'
+  await writeFile(env, existing)
+  const value = ' hello$UNSET # "x"=\\test '
+  assert.equal(await secretsUpsert(root, 'app', 'INPUT', value), undefined)
+  assert.equal(await secretsUpsert(root, 'app', 'EMPTY', ''), undefined)
+  assert.equal(
+    await readFile(env, 'utf8'),
+    existing + 'INPUT=" hello$$UNSET # \\"x\\"=\\\\test "\nEMPTY=\n',
+  )
+  for (const [key, raw] of [
+    ['A=B', 'value'],
+    ['A', 'bad\nB=1'],
+    ['KEY', 'bad\r'],
+    ['', 'empty'],
+  ] as const) {
+    assert((await secretsUpsert(root, 'app', key, raw)) instanceof Error)
+  }
+  assert(!JSON.stringify(await secretsReadMasked(root, 'app')).includes('UNSET'))
+})
+
+void test('add writes all settings together and never overwrites a concurrently created app', async (ctx) => {
+  const root = await mkdtemp(join(tmpdir(), 'jib-add-env-'))
+  ctx.after(() => rm(root, { recursive: true, force: true }))
+  const entries = [
+    { key: 'A', value: 'first' },
+    { key: 'B', value: 'second' },
+  ]
+  assert(
+    (await secretsCreateApp(root, 'demo', [...entries, { key: '', value: 'bad' }])) instanceof
+      Error,
+  )
+  assert.deepEqual(await readdir(root), [])
+  assert.equal(await secretsCreateApp(root, 'demo', entries), undefined)
+  assert((await secretsCreateApp(root, 'demo', [{ key: 'A', value: 'changed' }])) instanceof Error)
+  assert.equal(await readFile(join(root, 'demo', '.env'), 'utf8'), 'A=first\nB=second\n')
 })

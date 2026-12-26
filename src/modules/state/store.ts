@@ -83,23 +83,3 @@ export async function stateRemove(
     )
   }
 }
-
-/**
- * Record a failed deploy attempt in the last-deploy summary. Purely
- * informational — jib has no auto-pinning or retry-counting logic, so
- * nothing reads this field except a human running `cat state/<app>.json`.
- */
-export async function stateRecordFailure(
-  stateDir: string,
-  app: string,
-  errorMsg: string,
-): Promise<InternalError | undefined> {
-  const state = await stateLoad(stateDir, app)
-  if (state instanceof Error) {
-    return state
-  }
-  state.last_deploy_status = 'failure'
-  state.last_deploy_error = errorMsg
-  state.last_deploy = new Date().toISOString()
-  return stateSave(stateDir, app, state)
-}

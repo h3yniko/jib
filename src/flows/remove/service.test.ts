@@ -73,6 +73,7 @@ async function fixture(testCtx: TestContext) {
     files,
     override,
     retained,
+    ops,
     remove: (fail?: typeof failure) => {
       failure = fail
       return removeApp({ paths, cfg }, 'blog', ops)
@@ -122,7 +123,12 @@ void test('clear stale routes, preserve retry inputs on either failure and remov
 void test('failed first deployment and failed rollback report both causes and leave the app recoverable', async (testCtx) => {
   const setup = await fixture(testCtx)
   const result = await addRunSequence(
-    async () => ({ finalApp: setup.cfg.apps.blog!, secretsWritten: 0 }),
+    async () => ({
+      finalApp: setup.cfg.apps.blog!,
+      secretsWritten: 0,
+      createdCheckout: false,
+      inspectedSha: 'abc',
+    }),
     async () => new InternalError('build failed'),
     () => setup.remove('docker'),
     { interrupted: false },
@@ -130,4 +136,13 @@ void test('failed first deployment and failed rollback report both causes and le
   assert(result instanceof InternalError)
   assert.match(result.message, /build failed.*rollback failed.*daemon unavailable/)
   await setup.retained()
+})
+
+void test('rollback after Compose up tears down the project but retains a reused checkout', async (ctx) => {
+  const { paths, cfg, calls, ops } = await fixture(ctx)
+  const rollback = { attemptedUp: true, createdCheckout: false }
+  assert.equal(await removeApp({ paths, cfg, rollback }, 'blog', ops), undefined)
+  assert(calls.some((args) => args.includes('down')))
+  assert(existsSync(join(pathsRepoPath(paths, 'blog', 'owner/blog'), 'docker-compose.yml')))
+  assert.deepEqual(await configLoad(paths.configFile), { ...cfg, apps: {} })
 })

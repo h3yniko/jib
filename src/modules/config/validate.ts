@@ -1,6 +1,6 @@
 import { ValidationError } from '@jib/errors'
 import { pathsIsDockerHubRepo } from '@jib/paths'
-import type { Config } from './schema.ts'
+import { type Config, CONFIG_VERSION } from './schema.ts'
 
 const APP_NAME_RE = /^[a-z0-9][a-z0-9-]*$/
 const DOMAIN_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/
@@ -77,6 +77,14 @@ export function configParseDuration(raw: string): number | null {
 /** Runs config-level checks that zod can't express. */
 export function configValidate(cfg: Config): ValidationError | undefined {
   const errs: string[] = []
+  if (
+    !Number.isInteger(cfg.config_version) ||
+    cfg.config_version < 1 ||
+    cfg.config_version > CONFIG_VERSION
+  ) {
+    return new ValidationError(`Unsupported config_version. Expected 1 through ${CONFIG_VERSION}.`)
+  }
+  const hosts = new Map<string, string>()
 
   if (configParseDuration(cfg.poll_interval) === null) {
     errs.push(`poll_interval: invalid duration "${cfg.poll_interval}"`)
@@ -109,6 +117,11 @@ export function configValidate(cfg: Config): ValidationError | undefined {
       errs.push(`app '${name}': image-backed apps must use repo "local"`)
     }
     for (const domain of app.domains) {
+      const owner = hosts.get(domain.host)
+      if (owner) {
+        errs.push(`app '${name}': hostname "${domain.host}" already assigned to '${owner}'`)
+      }
+      hosts.set(domain.host, name)
       if (domain.host !== domain.host.toLowerCase() || !DOMAIN_RE.test(domain.host)) {
         errs.push(`app '${name}': invalid hostname "${domain.host}"`)
       }

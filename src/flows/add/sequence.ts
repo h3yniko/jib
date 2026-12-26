@@ -1,25 +1,18 @@
 import { CancelledError, InternalError, type JibError, RollbackError } from '@jib/errors'
+import type { DeployRunResult } from '../deploy/run.ts'
 import type { AddFlowResult } from './types.ts'
 
 export interface InterruptState {
   readonly interrupted: boolean
 }
 
-export interface DeploySequenceResult {
-  app: string
-  durationMs: number
-  preparedSha: string
-  sha: string
-  workdir: string
-}
-
 /** Runs add, deploy, and rollback in order while preserving the original failure after rollback. */
 export async function addRunSequence(
   add: () => Promise<AddFlowResult | JibError>,
-  deploy: (result: AddFlowResult) => Promise<DeploySequenceResult | JibError>,
+  deploy: (result: AddFlowResult) => Promise<DeployRunResult | JibError>,
   rollback: (result: AddFlowResult) => Promise<undefined | JibError>,
   interrupt: InterruptState,
-): Promise<{ addResult: AddFlowResult; deployResult: DeploySequenceResult } | JibError> {
+): Promise<{ addResult: AddFlowResult; deployResult: DeployRunResult } | JibError> {
   let addResult: AddFlowResult | undefined
 
   try {

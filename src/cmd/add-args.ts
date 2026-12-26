@@ -25,11 +25,14 @@ export const addCommandOptions = {
     description:
       'host=<domain>[,port=<port>][,service=<name>][,ingress=direct|cloudflare-tunnel] (repeatable)',
   },
-  env: { type: 'string', description: 'KEY=VALUE runtime env (.env) (repeatable)' },
-  'build-arg': { type: 'string', description: 'KEY=VALUE build-time env (.env) (repeatable)' },
+  env: { type: 'string', description: 'KEY=VALUE in .env, runtime hint for Compose (repeatable)' },
+  'build-arg': {
+    type: 'string',
+    description: 'KEY=VALUE in .env, build hint for Compose (repeatable)',
+  },
   'build-env': {
     type: 'string',
-    description: 'KEY=VALUE for both runtime and build-time use via .env (repeatable)',
+    description: 'KEY=VALUE in .env, runtime and build hint for Compose (repeatable)',
   },
   health: { type: 'string', description: '/path:port (repeatable via comma)' },
 } as const

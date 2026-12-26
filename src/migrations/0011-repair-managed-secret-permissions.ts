@@ -49,7 +49,7 @@ async function runRepairCommand(
 ): Promise<InternalError | undefined> {
   try {
     const result = await command
-    if ((result.exitCode ?? 0) === 0) {
+    if ((result.exitCode ?? 1) === 0) {
       return undefined
     }
     const detail =

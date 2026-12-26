@@ -11,11 +11,10 @@ import yargs from 'yargs'
 import { hideBin } from 'yargs/helpers'
 import pkg from '../package.json' with { type: 'json' }
 import addCommand from './cmd/add.ts'
-import cloudflaredCommands from './cmd/cloudflared.ts'
+import cloudflaredCommand from './cmd/cloudflared.ts'
 import envCommands from './cmd/env.ts'
-import execCommand from './cmd/exec.ts'
 import { cmdExitError } from './cmd/handler.ts'
-import ingressCommands from './cmd/ingress.ts'
+import ingressCommand from './cmd/ingress.ts'
 import initCommand from './cmd/init.ts'
 import lifecycleCommands from './cmd/lifecycle.ts'
 import logsCommand from './cmd/logs.ts'
@@ -23,8 +22,8 @@ import migrateCommand from './cmd/migrate.ts'
 import notificationsCommand from './cmd/notifications.ts'
 import pullCommand from './cmd/pull.ts'
 import removeCommand from './cmd/remove.ts'
-import runCommand from './cmd/run.ts'
-import sourcesCommands from './cmd/sources.ts'
+import shellCommands from './cmd/shell.ts'
+import sourcesCommand from './cmd/sources.ts'
 import statusCommand from './cmd/status.ts'
 import updateCommand from './cmd/update.ts'
 import watchCommand from './cmd/watch.ts'
@@ -33,20 +32,19 @@ import watchCommand from './cmd/watch.ts'
 const cliCommands = [
   migrateCommand,
   initCommand,
-  ...ingressCommands,
+  ingressCommand,
   addCommand,
   removeCommand,
   pullCommand,
   ...lifecycleCommands,
-  execCommand,
-  runCommand,
+  ...shellCommands,
   logsCommand,
   statusCommand,
   updateCommand,
   watchCommand,
-  ...sourcesCommands,
+  sourcesCommand,
   ...envCommands,
-  ...cloudflaredCommands,
+  cloudflaredCommand,
   notificationsCommand,
 ]
 

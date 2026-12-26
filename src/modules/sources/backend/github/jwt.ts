@@ -41,6 +41,7 @@ export async function githubJwtGenerateInstallationToken(
   appId: number,
   privateKeyPem: string,
   installationId: number,
+  signal?: AbortSignal,
 ): Promise<InstallationToken | InternalError> {
   const signed = githubJwtCreateApp(appId, privateKeyPem)
   if (signed instanceof Error) {
@@ -53,6 +54,9 @@ export async function githubJwtGenerateInstallationToken(
       `https://api.github.com/app/installations/${installationId}/access_tokens`,
       {
         method: 'POST',
+        signal: signal
+          ? AbortSignal.any([signal, AbortSignal.timeout(15000)])
+          : AbortSignal.timeout(15000),
         headers: {
           Authorization: `Bearer ${signed.jwt}`,
           Accept: 'application/vnd.github+json',

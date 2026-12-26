@@ -192,7 +192,7 @@ function dockerRun(
     return deps.run(args)
   }
   const result = $.sync`${args}`
-  return { exitCode: result.exitCode ?? 0, stderr: result.stderr, stdout: result.stdout }
+  return { exitCode: result.exitCode ?? 1, stderr: result.stderr, stdout: result.stdout }
 }
 
 function dockerCommandDetail(result: DockerInstallCommandResult): string {

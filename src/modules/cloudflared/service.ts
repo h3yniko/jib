@@ -1,32 +1,34 @@
 import { existsSync, readFileSync } from 'node:fs'
-import { writeFile } from 'node:fs/promises'
+import { rename, rm, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { configLoad, configWrite } from '@jib/config'
 import { InternalError, type JibError } from '@jib/errors'
 import { type Paths, pathsCredsPath, pathsEnsureCredsDirResult } from '@jib/paths'
 import { $ } from '@/libs/shell'
+import { cloudflaredReady, cloudflaredDocker, CLOUDFLARED_PRIMARY } from './runtime.ts'
 import { CLOUDFLARED_SERVICE_NAME } from './templates.ts'
 import { cloudflaredExtractTunnelToken } from './token.ts'
-
-interface ShellCommandResultLike {
-  exitCode: number | null
-  stderr: { toString(): string }
-  stdout: { toString(): string }
-}
-
-export interface CloudflaredEnableServiceResult {
-  detail: string
-  ok: boolean
-}
 
 /** Returns the env-file path that stores the tunnel token for cloudflared. */
 export function cloudflaredTunnelTokenPath(paths: Paths): string {
   return pathsCredsPath(paths, 'cloudflare', 'tunnel.env')
 }
 
-/** Reports whether a non-empty tunnel token has already been saved. */
-export function cloudflaredHasTunnelToken(paths: Paths): boolean {
+/** Only a non-empty assignment is a reusable credential. */
+export function cloudflaredReadToken(paths: Paths): string | undefined | InternalError {
   const path = cloudflaredTunnelTokenPath(paths)
-  return existsSync(path) && readFileSync(path, 'utf8').trim().length > 0
+  if (!existsSync(path)) {
+    return undefined
+  }
+  try {
+    return /^TUNNEL_TOKEN=([^\s]+)$/m.exec(readFileSync(path, 'utf8'))?.[1]
+  } catch (cause) {
+    return new InternalError('Cannot read the managed tunnel token', { cause })
+  }
+}
+
+export function cloudflaredHasTunnelToken(paths: Paths) {
+  return typeof cloudflaredReadToken(paths) === 'string'
 }
 
 /** Persists the normalized tunnel token, or returns a typed write error. */
@@ -35,7 +37,7 @@ export async function cloudflaredSaveTunnelToken(
   raw: string,
 ): Promise<boolean | InternalError> {
   const token = cloudflaredExtractTunnelToken(raw)
-  if (!token) {
+  if (!token || /\s/.test(token)) {
     return false
   }
 
@@ -45,7 +47,13 @@ export async function cloudflaredSaveTunnelToken(
     if (ensured instanceof Error) {
       return new InternalError(`write tunnel token: ${ensured.message}`, { cause: ensured })
     }
-    await writeFile(path, `TUNNEL_TOKEN=${token}\n`, { mode: 0o640 })
+    const temp = path + '.' + process.pid + '.tmp'
+    try {
+      await writeFile(temp, `TUNNEL_TOKEN=${token}\n`, { mode: 0o640, flag: 'wx' })
+      await rename(temp, path)
+    } finally {
+      await rm(temp, { force: true }).catch(() => undefined)
+    }
     return true
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
@@ -68,19 +76,42 @@ export async function cloudflaredEnableConfig(paths: Paths): Promise<undefined |
   })
 }
 
-/** Enables and starts the systemd unit without surfacing runner exceptions. */
+/** The systemd oneshot may already be active. Reconcile the actual container too. */
 export async function cloudflaredEnableService(
-  run: () => Promise<ShellCommandResultLike> = () =>
-    $`sudo systemctl enable --now ${CLOUDFLARED_SERVICE_NAME}`,
-): Promise<CloudflaredEnableServiceResult> {
+  paths: Paths,
+  replace: boolean,
+  deps = {
+    enable: async () =>
+      (await $`sudo systemctl enable --now ${CLOUDFLARED_SERVICE_NAME}`).exitCode === 0,
+    run: cloudflaredDocker,
+    ready: cloudflaredReady,
+  },
+): Promise<InternalError | undefined> {
   try {
-    const result = await run()
-    return {
-      ok: result.exitCode === 0,
-      detail: result.stderr.toString().trim() || result.stdout.toString().trim(),
+    if (!(await deps.enable())) {
+      return new InternalError('Could not enable the cloudflared unit')
     }
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error)
-    return { ok: false, detail }
+    if (!replace && (await deps.ready(CLOUDFLARED_PRIMARY, undefined, 1))) {
+      return
+    }
+    const file = join(paths.cloudflaredDir, 'docker-compose.yml')
+    if (
+      !(await deps.run([
+        'compose',
+        '-f',
+        file,
+        'up',
+        '-d',
+        ...(replace ? ['--force-recreate'] : []),
+        'cloudflared',
+      ]))
+    ) {
+      return new InternalError('Could not apply the tunnel configuration')
+    }
+    if (!(await deps.ready(CLOUDFLARED_PRIMARY))) {
+      return new InternalError('Cloudflare Tunnel did not become ready')
+    }
+  } catch (cause) {
+    return new InternalError('Cloudflare Tunnel startup failed', { cause })
   }
 }

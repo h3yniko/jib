@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { App, Config } from '@jib/config'
-import { ValidationError } from '@jib/errors'
+import { dockerValidateModel } from '@jib/docker'
 import { ingressBuildClaim } from '@jib/ingress'
 
 /** Constructs comparable desired state without persisting resolved secrets. */
@@ -14,16 +14,15 @@ export function reconcileDesiredState(
   if (claim instanceof Error) {
     return claim
   }
-  const services = model.services
-  if (!services || typeof services !== 'object' || Array.isArray(services)) {
-    return new ValidationError('resolved Compose config must contain services')
+  const invalid = dockerValidateModel(appCfg, model)
+  if (invalid) {
+    return invalid
   }
   const builds: Record<string, unknown> = {}
-  for (const [name, service] of Object.entries(services)) {
-    if (!service || typeof service !== 'object' || Array.isArray(service)) {
-      return new ValidationError(`invalid resolved Compose service "${name}"`)
-    }
-    if ('build' in service && service.build) {
+  for (const [name, service] of Object.entries(
+    model.services as Record<string, { build?: unknown }>,
+  )) {
+    if (service.build) {
       builds[name] = service.build
     }
   }

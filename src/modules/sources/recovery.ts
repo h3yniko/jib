@@ -1,4 +1,5 @@
 import type { Config } from '@jib/config'
+import type { JibError } from '@jib/errors'
 import { loggingCreateLogger } from '@jib/logging'
 import type { Paths } from '@jib/paths'
 import { sourceDriver, sourceDrivers } from './registry.ts'
@@ -38,7 +39,7 @@ export async function sourcesRunSetup(
   cfg: Config,
   paths: Paths,
   value: string,
-): Promise<string | null> {
+): Promise<string | JibError | null> {
   const driver = sourceDriver(value)
   if (!driver?.setup) {
     return null

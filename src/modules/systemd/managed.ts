@@ -76,7 +76,7 @@ async function systemdRun(
       return await deps.run(args)
     }
     const result = $.sync`${args}`
-    return { exitCode: result.exitCode ?? 0, stderr: result.stderr, stdout: result.stdout }
+    return { exitCode: result.exitCode ?? 1, stderr: result.stderr, stdout: result.stdout }
   } catch (error) {
     return errorsToJibError(error)
   }

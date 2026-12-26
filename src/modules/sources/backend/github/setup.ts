@@ -1,5 +1,6 @@
 import { writeFile } from 'node:fs/promises'
 import { configLoad } from '@jib/config'
+import { type JibError, errorsToJibError } from '@jib/errors'
 import { pathsEnsureCredsDirResult } from '@jib/paths'
 import {
   tuiLog,
@@ -30,17 +31,11 @@ interface SetupDeps {
   writeFile?: typeof writeFile
 }
 
-function githubSetupFail(uiLog: typeof tuiLog, error: unknown): null {
-  uiLog.warning(`setup failed: ${error instanceof Error ? error.message : String(error)}`)
-  uiLog.info('you can retry later: jib sources setup')
-  return null
-}
-
 /**
  * Interactive GitHub source setup shared between `jib sources setup` and
  * auth-recovery prompts.
  */
-export async function githubSetup(ctx: SourceSetupContext): Promise<string | null> {
+export async function githubSetup(ctx: SourceSetupContext): Promise<string | JibError | null> {
   const choice = await tuiPromptSelectResult<'key' | 'app' | 'skip'>({
     message: 'Set up a git source ref? (needed for private repos)',
     options: [
@@ -50,7 +45,7 @@ export async function githubSetup(ctx: SourceSetupContext): Promise<string | nul
     ],
   })
   if (choice instanceof Error) {
-    return null
+    return choice
   }
   if (choice === 'key') {
     return githubSetupDeployKey(ctx)
@@ -64,7 +59,7 @@ export async function githubSetup(ctx: SourceSetupContext): Promise<string | nul
 export async function githubSetupDeployKey(
   ctx: SourceSetupContext,
   deps: SetupDeps = {},
-): Promise<string | null> {
+): Promise<string | JibError | null> {
   const uiLog = deps.log ?? tuiLog
   try {
     const promptForString = deps.promptString ?? tuiPromptStringResult
@@ -76,25 +71,25 @@ export async function githubSetupDeployKey(
 
     const name = await promptForString({ message: 'Source name (e.g. my-org-key)' })
     if (name instanceof Error) {
-      return githubSetupFail(uiLog, name)
+      return errorsToJibError(name)
     }
     const cfg = await load(ctx.paths.configFile)
     if (cfg instanceof Error) {
-      return githubSetupFail(uiLog, cfg)
+      return errorsToJibError(cfg)
     }
 
     const nameError = validateSourceName(cfg, name)
     if (nameError) {
-      return githubSetupFail(uiLog, nameError)
+      return errorsToJibError(nameError)
     }
 
     const pubKey = await generateKey(name, ctx.paths)
     if (pubKey instanceof Error) {
-      return githubSetupFail(uiLog, pubKey)
+      return errorsToJibError(pubKey)
     }
     const writeError = await addKeySource(ctx.paths.configFile, name)
     if (writeError instanceof Error) {
-      return githubSetupFail(uiLog, writeError)
+      return errorsToJibError(writeError)
     }
 
     const keyPaths = githubDeployKeyPaths(ctx.paths, name)
@@ -111,14 +106,14 @@ export async function githubSetupDeployKey(
     )
     return name
   } catch (error) {
-    return githubSetupFail(uiLog, error)
+    return errorsToJibError(error)
   }
 }
 
 export async function githubSetupApp(
   ctx: SourceSetupContext,
   deps: SetupDeps = {},
-): Promise<string | null> {
+): Promise<string | JibError | null> {
   const uiLog = deps.log ?? tuiLog
   try {
     const promptForString = deps.promptString ?? tuiPromptStringResult
@@ -132,42 +127,42 @@ export async function githubSetupApp(
 
     const name = await promptForString({ message: 'Source name (e.g. my-org)' })
     if (name instanceof Error) {
-      return githubSetupFail(uiLog, name)
+      return errorsToJibError(name)
     }
     const cfg = await load(ctx.paths.configFile)
     if (cfg instanceof Error) {
-      return githubSetupFail(uiLog, cfg)
+      return errorsToJibError(cfg)
     }
 
     const nameError = validateSourceName(cfg, name)
     if (nameError) {
-      return githubSetupFail(uiLog, nameError)
+      return errorsToJibError(nameError)
     }
 
     uiLog.info('create the app at github.com → Settings → Developer settings → GitHub Apps')
     const appId = await promptForInt({ message: 'GitHub App ID', min: 1 })
     if (appId instanceof Error) {
-      return githubSetupFail(uiLog, appId)
+      return errorsToJibError(appId)
     }
     const pem = await promptForPEM({ message: 'Private key PEM' })
     if (pem instanceof Error) {
-      return githubSetupFail(uiLog, pem)
+      return errorsToJibError(pem)
     }
     const pemPath = githubAuthPemPath(ctx.paths, name)
     const ensured = await ensureDir(ctx.paths, 'github-app')
     if (ensured instanceof Error) {
-      return githubSetupFail(uiLog, ensured)
+      return errorsToJibError(ensured)
     }
     await write(pemPath, pem, { mode: 0o640 })
 
     const writeError = await addAppSource(ctx.paths.configFile, name, appId)
     if (writeError instanceof Error) {
-      return githubSetupFail(uiLog, writeError)
+      return errorsToJibError(writeError)
     }
 
     uiLog.success(`source "${name}" (GitHub App ${appId}) created`)
     return name
   } catch (error) {
-    return githubSetupFail(uiLog, error)
+    return errorsToJibError(error)
   }
 }

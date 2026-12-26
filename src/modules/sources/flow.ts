@@ -110,6 +110,9 @@ async function recover(
     return choice.slice('existing:'.length)
   }
   const created = await sourcesRunSetup(cfg, paths, choice.slice('setup:'.length))
+  if (created instanceof Error) {
+    return created
+  }
   if (!created) {
     return new CancelledError('source setup did not complete; add cancelled')
   }

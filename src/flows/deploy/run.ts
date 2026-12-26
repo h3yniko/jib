@@ -1,18 +1,19 @@
+import { statfs } from 'node:fs/promises'
 import { isDeepStrictEqual } from 'node:util'
 import { type Config, configLoad } from '@jib/config'
-import { deployApp, deployCreateDeps } from '@jib/deploy'
 import { InternalError, type JibError, NotFoundError, errorsToJibError } from '@jib/errors'
+import { loggingCreateLogger } from '@jib/logging'
 import { type Paths, pathsRepoPath } from '@jib/paths'
 import { sourcesSync } from '@jib/sources'
 import { stateAcquireLock, stateLoad, stateSave } from '@jib/state'
 import { tuiSpinner } from '@jib/tui'
 import { notificationsNotifyDeployment } from '@/flows/notifications/deliver.ts'
+import { reconcileApp } from '@/flows/reconcile/app.ts'
 import { sourcesGitCurrentSha } from '@/modules/sources/git.ts'
 
 export interface DeployRunResult {
   app: string
   durationMs: number
-  preparedSha: string
   sha: string
   workdir: string
 }
@@ -23,16 +24,16 @@ const defaults = {
   save: stateSave,
   sync: sourcesSync,
   readHead: sourcesGitCurrentSha,
-  deploy: deployApp,
+  reconcile: reconcileApp,
   notify: notificationsNotifyDeployment,
 }
 type Context = { cfg: Config; paths: Paths }
-type Manual = { app: string; trigger: 'manual'; rebuild?: boolean }
-type Automatic = { app: string; trigger: 'auto'; ref: string }
+type Manual = { app: string; trigger: 'manual'; inspectedSha?: string; beforeUp?: () => void }
+type Automatic = { app: string; trigger: 'auto'; ref: string; signal?: AbortSignal | undefined }
 
 /** Rebuild the existing checkout without fetching or switching refs. */
 export async function deployRebuildApp(ctx: Context, app: string) {
-  const result = await deployRun(ctx, { app, trigger: 'manual', rebuild: true })
+  const result = await deployRun(ctx, { app, trigger: 'manual' })
   return result instanceof Error ? result : undefined
 }
 
@@ -56,7 +57,8 @@ export async function deployRun(
   if (!app) {
     return new NotFoundError(`app "${input.app}" not found in config`)
   }
-  const rebuild = input.trigger === 'manual' && input.rebuild
+  const rebuild = input.trigger === 'manual' && !input.inspectedSha
+  const log = loggingCreateLogger(rebuild ? 'rebuild' : 'deploy')
   const spinner = input.trigger === 'manual' && !rebuild ? tuiSpinner() : undefined
   const start = Date.now()
   let stage = 'prepare'
@@ -71,8 +73,10 @@ export async function deployRun(
     if (!current || current instanceof Error) {
       return current
     }
-    const deps = deployCreateDeps(current, ctx.paths, rebuild ? 'rebuild' : 'deploy')
     if (input.trigger === 'auto') {
+      if (input.signal?.aborted) {
+        return
+      }
       const claimed = await claimAutomaticAttempt(ctx, input, ops)
       if (claimed instanceof Error) {
         return claimed
@@ -81,45 +85,34 @@ export async function deployRun(
         return
       }
       revision = input.ref
-      deps.log.info(`${input.app}: attempting revision ${input.ref.slice(0, 7)}`)
+      log.info(`${input.app}: attempting revision ${input.ref.slice(0, 7)}`)
+    }
+    const emit = (step: string, message: string) => {
+      stage = step
+      log.info(`${input.app}: ${step}: ${message}`)
+      spinner?.message(`${step}: ${message}`)
     }
     spinner?.start(`preparing ${input.app}`)
-    deps.log.info(`${input.app}: preparing source`)
-    const ready = rebuild
-      ? await localCheckout(pathsRepoPath(ctx.paths, input.app, app.repo), app.image, ops)
-      : await ops.sync(
-          current,
-          ctx.paths,
-          { app: input.app },
-          input.trigger === 'auto' ? input.ref : undefined,
-        )
-    if (ready instanceof Error) {
-      result = ready
-    } else {
-      revision = ready.sha
-      deps.log.info(`${input.app}: repo ready @ ${ready.sha.slice(0, 8)}`)
-      const deployed = await ops.deploy(
-        deps,
-        { app: input.app, trigger: input.trigger, workdir: ready.workdir, sha: ready.sha },
-        (step, message) => {
-          stage = step
-          deps.log.info(`${input.app}: ${step}: ${message}`)
-          spinner?.message(`${step}: ${message}`)
-        },
-      )
-      result =
-        deployed instanceof Error
-          ? deployed
-          : {
-              app: input.app,
-              durationMs: deployed.durationMs,
-              preparedSha: ready.sha,
-              sha: deployed.deployedSHA,
-              workdir: ready.workdir,
-            }
+    result = await attemptDeployment({ cfg: current, paths: ctx.paths }, input, ops, {
+      start,
+      emit,
+      prepared(sha: string) {
+        revision = sha
+      },
+    })
+    if (!(result instanceof Error)) {
+      emit('state', 'recording deployment')
     }
-  } catch (error) {
-    result = errorsToJibError(error)
+    const saveError = await recordOutcome(ctx.paths.stateDir, input.app, result, ops)
+    if (saveError) {
+      result =
+        result instanceof Error
+          ? new InternalError(
+              `${result.message}. Recording failure also failed: ${saveError.message}`,
+              { cause: { result, saveError } },
+            )
+          : saveError
+    }
   } finally {
     await release()
   }
@@ -162,9 +155,64 @@ async function currentConfig(ctx: Context, input: Manual | Automatic) {
   }
 }
 
-async function localCheckout(workdir: string, image: string | undefined, ops: typeof defaults) {
-  const sha = image ?? (await ops.readHead(workdir))
-  return sha instanceof Error ? sha : { workdir, sha }
+/** Resolve exactly one revision for an admitted attempt and apply its configuration. */
+async function attemptDeployment(
+  ctx: Context,
+  input: Manual | Automatic,
+  ops: typeof defaults,
+  progress: {
+    start: number
+    emit: (step: string, message: string) => void
+    prepared: (sha: string) => void
+  },
+): Promise<DeployRunResult | JibError> {
+  try {
+    const app = ctx.cfg.apps[input.app]!
+    const workdir = pathsRepoPath(ctx.paths, input.app, app.repo)
+    const ready =
+      input.trigger === 'manual'
+        ? { workdir, sha: app.image ?? (await ops.readHead(workdir)) }
+        : await ops.sync(ctx.cfg, ctx.paths, { app: input.app }, input.ref)
+    if (ready instanceof Error) {
+      return ready
+    }
+    const { sha } = ready
+    if (sha instanceof Error) {
+      return sha
+    }
+    if (input.trigger === 'manual' && input.inspectedSha && sha !== input.inspectedSha) {
+      return new InternalError(
+        'Checkout changed after inspection. Review the new revision before retrying add.',
+      )
+    }
+    if (input.trigger === 'auto' && sha !== input.ref) {
+      return new InternalError('Fetched revision differs from the automatic attempt.')
+    }
+    progress.prepared(sha)
+    progress.emit('disk', 'checking disk space')
+    const disk = await statfs(ready.workdir)
+    const free = disk.bavail * disk.bsize
+    if (free < 2 * 1024 * 1024 * 1024) {
+      return new InternalError(`insufficient disk space: ${free} bytes free`)
+    }
+    const failure = await ops.reconcile(ctx, {
+      app: input.app,
+      workdir: ready.workdir,
+      rebuild: true,
+      emit: progress.emit,
+      ...(input.trigger === 'manual' && input.beforeUp ? { beforeUp: input.beforeUp } : {}),
+    })
+    return (
+      failure ?? {
+        app: input.app,
+        sha,
+        workdir: ready.workdir,
+        durationMs: Date.now() - progress.start,
+      }
+    )
+  } catch (error) {
+    return errorsToJibError(error)
+  }
 }
 
 /** Claim the resolved SHA under the app lock. A skipped revision consumes no attempt. */
@@ -173,10 +221,37 @@ async function claimAutomaticAttempt(ctx: Context, input: Automatic, ops: typeof
   if (state instanceof Error) {
     return state
   }
-  if (input.ref === state.deployed_sha || input.ref === state.last_auto_attempted_sha) {
+  if (
+    input.signal?.aborted ||
+    input.ref === state.deployed_sha ||
+    input.ref === state.last_auto_attempted_sha
+  ) {
     return false
   }
   // Persist before preparation so interrupted and failed attempts stay suppressed.
   state.last_auto_attempted_sha = input.ref
   return (await ops.save(ctx.paths.stateDir, input.app, state)) ?? true
+}
+/** Reload the per-stage checkpoints under the lock. Only success advances the deployed revision. */
+async function recordOutcome(
+  stateDir: string,
+  app: string,
+  result: JibError | DeployRunResult,
+  ops: typeof defaults,
+) {
+  const state = await ops.load(stateDir, app)
+  if (state instanceof Error) {
+    return state
+  }
+  state.last_deploy = new Date().toISOString()
+  if (result instanceof Error) {
+    state.last_deploy_status = 'failure'
+    state.last_deploy_error = result.message
+  } else {
+    state.deployed_sha = result.sha
+    state.deployed_workdir = result.workdir
+    state.last_deploy_status = 'success'
+    state.last_deploy_error = ''
+  }
+  return ops.save(stateDir, app, state)
 }

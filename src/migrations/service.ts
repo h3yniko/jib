@@ -27,7 +27,7 @@ export function userInGroup(
   group: string = GROUP,
   run: GroupCheck = (args) => {
     const result = $.sync`${args}`
-    return { exitCode: result.exitCode ?? 0, stdout: result.stdout }
+    return { exitCode: result.exitCode ?? 1, stdout: result.stdout }
   },
 ): boolean {
   try {

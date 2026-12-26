@@ -173,7 +173,7 @@ function parseScopedEntries(
   for (const pair of rawEntries) {
     const entry = addParseEnvEntry(pair)
     if (entry instanceof Error) {
-      return new ValidationError(`invalid ${flagForScope(scope)} "${pair}" - expected KEY=VALUE`)
+      return new ValidationError(`invalid ${flagForScope(scope)} input, expected KEY=VALUE`)
     }
     entries.push({ ...entry, scope })
   }

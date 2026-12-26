@@ -1,4 +1,5 @@
 import {
+  cloudflaredReadStatus,
   cloudflaredInstallResult,
   manifest as cloudflaredManifest,
   cloudflaredUninstallResult,
@@ -10,6 +11,7 @@ import {
 } from '@jib-module/watcher'
 import type { Config } from '@jib/config'
 import { ingressInstall, manifest as ingressManifest, ingressUninstall } from '@jib/ingress'
+import type { Paths } from '@jib/paths'
 import { cloudflaredRunSetup } from '../cloudflared/setup.ts'
 import type { FirstPartyModule } from './types.ts'
 
@@ -33,8 +35,18 @@ const MODULES: readonly FirstPartyModule[] = [
   },
 ]
 
-/** Optional modules the user has never been asked about. */
-export function initUnseenOptionalModules(config: Config): FirstPartyModule[] {
-  const modules = config.modules ?? {}
-  return MODULES.filter((mod) => !mod.manifest.required && !(mod.manifest.name in modules))
+/** Offer first-time setup and repair without overriding an explicit opt-out. */
+export function initPendingOptionalModules(config: Config, paths: Paths): FirstPartyModule[] {
+  return MODULES.filter(({ manifest }) => {
+    if (manifest.required) {
+      return false
+    }
+    const enabled = config.modules[manifest.name]
+    return (
+      enabled === undefined ||
+      (enabled &&
+        manifest.name === 'cloudflared' &&
+        !cloudflaredReadStatus(config, paths).configured)
+    )
+  })
 }

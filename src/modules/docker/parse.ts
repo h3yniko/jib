@@ -74,8 +74,8 @@ export function dockerParseComposeServices(
       name,
       ports: svc.ports ?? [],
       expose: svc.expose ?? [],
-      envRefs: parseEnvRefs(svc.environment),
-      buildArgRefs: parseBuildArgRefs(svc.build),
+      envRefs: parseInputRefs(svc.environment),
+      buildArgRefs: parseInputRefs(typeof svc.build === 'object' ? svc.build?.args : undefined),
     })
   }
   return out
@@ -150,85 +150,37 @@ function parseContainerSide(port: unknown): number | undefined {
   return undefined
 }
 
-/** Extracts env keys that still need operator-provided values at runtime. */
-function parseEnvRefs(environment: unknown): string[] {
+/** Discover input names used by either environment or build.args. Compose handles expansion. */
+function parseInputRefs(raw: unknown): string[] {
   const refs = new Set<string>()
-  if (Array.isArray(environment)) {
-    for (const entry of environment) {
+  function inspect(key: string, value: unknown) {
+    if (value === null || value === undefined) {
+      if (/^[A-Za-z_]\w*$/.test(key)) {
+        refs.add(key)
+      }
+    } else if (typeof value === 'string') {
+      for (const match of value.matchAll(/\$\$|\$\{?([A-Za-z_]\w*)/g)) {
+        if (match[1]) {
+          refs.add(match[1])
+        }
+      }
+    }
+  }
+  if (Array.isArray(raw)) {
+    for (const entry of raw) {
       if (typeof entry !== 'string') {
         continue
       }
-      const eq = entry.indexOf('=')
-      if (eq < 0) {
-        if (entry) {
-          refs.add(entry)
-        }
-        continue
-      }
-      const key = entry.slice(0, eq)
-      const value = entry.slice(eq + 1)
-      if (key && (value.length === 0 || value.includes('${'))) {
-        refs.add(key)
+      const split = entry.indexOf('=')
+      if (split < 0) {
+        inspect(entry, undefined)
+      } else {
+        inspect(entry.slice(0, split), entry.slice(split + 1))
       }
     }
-    return [...refs]
-  }
-  if (!environment || typeof environment !== 'object') {
-    return []
-  }
-  for (const [key, value] of Object.entries(environment as Record<string, unknown>)) {
-    if (value === null || value === undefined) {
-      refs.add(key)
-      continue
-    }
-    if (typeof value === 'string' && value.includes('${')) {
-      refs.add(key)
-    }
-  }
-  return [...refs]
-}
-
-/** Extracts build args that still need operator-provided values at build time. */
-function parseBuildArgRefs(build: unknown): string[] {
-  if (!build || typeof build !== 'object' || Array.isArray(build) || !('args' in build)) {
-    return []
-  }
-  return parseArgRefs((build as RawBuildConfig).args)
-}
-
-/** Normalizes compose arg syntaxes (`KEY`, `KEY=`, `${KEY}`) into plain key names. */
-function parseArgRefs(args: unknown): string[] {
-  const refs = new Set<string>()
-  if (Array.isArray(args)) {
-    for (const entry of args) {
-      if (typeof entry !== 'string') {
-        continue
-      }
-      const eq = entry.indexOf('=')
-      if (eq < 0) {
-        if (entry) {
-          refs.add(entry)
-        }
-        continue
-      }
-      const key = entry.slice(0, eq)
-      const value = entry.slice(eq + 1)
-      if (key && (value.length === 0 || value.includes('${'))) {
-        refs.add(key)
-      }
-    }
-    return [...refs]
-  }
-  if (!args || typeof args !== 'object') {
-    return []
-  }
-  for (const [key, value] of Object.entries(args as Record<string, unknown>)) {
-    if (value === null || value === undefined) {
-      refs.add(key)
-      continue
-    }
-    if (typeof value === 'string' && value.includes('${')) {
-      refs.add(key)
+  } else if (raw && typeof raw === 'object') {
+    for (const [key, value] of Object.entries(raw)) {
+      inspect(key, value)
     }
   }
   return [...refs]

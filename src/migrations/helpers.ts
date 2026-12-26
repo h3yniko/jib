@@ -59,7 +59,7 @@ export async function writeValidatedSudoersResult(
     deps.check ??
     ((checkPath: string) => {
       const result = $.sync`visudo -cf ${checkPath}`
-      return { exitCode: result.exitCode ?? 0, stderr: result.stderr }
+      return { exitCode: result.exitCode ?? 1, stderr: result.stderr }
     })
   const move = deps.rename ?? rename
   const setOwner = deps.chown ?? chown
@@ -185,7 +185,7 @@ export async function migrationEnsureUserInGroupResult(
 
 function migrationRunCommand(args: readonly string[]): MigrationCommandResult {
   const result = $.sync`${args}`
-  return { exitCode: result.exitCode ?? 0, stdout: result.stdout, stderr: result.stderr }
+  return { exitCode: result.exitCode ?? 1, stdout: result.stdout, stderr: result.stderr }
 }
 
 function migrationCommandDetail(result: MigrationCommandResult): string {

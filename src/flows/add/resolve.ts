@@ -5,7 +5,6 @@ import { type JibError, ValidationError } from '@jib/errors'
 import { pathsDockerHubImage } from '@jib/paths'
 import type { Paths } from '@jib/paths'
 import { addParseApp } from './app.ts'
-import { GENERATED_COMPOSE_FILE, addPersistGeneratedCompose } from './compose-scaffold.ts'
 import { addMergeConfigEntries } from './config-entries.ts'
 import { addPromptForConfig } from './config-prompts.ts'
 import { addCollectDomains } from './domains.ts'
@@ -52,10 +51,6 @@ export async function addBuildResolvedApp(
   if (domains instanceof Error) {
     return domains
   }
-  const composeFiles = await persistComposeFiles(paths, appName, workdir, inspection.composeFiles)
-  if (composeFiles instanceof Error) {
-    return composeFiles
-  }
   const image = pathsDockerHubImage(inputs.repo)
   const parsedApp = addParseApp({
     repo: image ? 'local' : inputs.repo,
@@ -63,7 +58,7 @@ export async function addBuildResolvedApp(
     branch: args.branch ?? 'main',
     domains,
     services: inspection.services.map((service) => service.name),
-    compose: composeFiles,
+    compose: inspection.composeFiles,
     ...(args.source ? { source: args.source } : {}),
     ...(inputs.healthChecks.length > 0 ? { health: inputs.healthChecks } : {}),
   })
@@ -83,9 +78,9 @@ function validateTunnelReadiness(
     return undefined
   }
   const status = cloudflaredReadStatus(cfg, paths)
-  if (!status.enabled) {
+  if (!status.enabled || !status.installed) {
     return new ValidationError(
-      'cloudflare tunnel ingress requires cloudflared to be enabled; run `sudo jib init`',
+      'cloudflare tunnel ingress requires a configured tunnel. Run `sudo jib cloudflared setup`',
     )
   }
   if (!status.hasToken) {
@@ -94,29 +89,4 @@ function validateTunnelReadiness(
     )
   }
   return undefined
-}
-
-/** Persists any generated compose reference and preserves ordinary compose filenames. */
-async function persistComposeFiles(
-  paths: Paths,
-  appName: string,
-  workdir: string,
-  composeFiles: string[],
-): Promise<string[] | JibError> {
-  if (!composeFiles.includes(GENERATED_COMPOSE_FILE)) {
-    return composeFiles
-  }
-  const files: string[] = []
-  for (const file of composeFiles) {
-    if (file !== GENERATED_COMPOSE_FILE) {
-      files.push(file)
-      continue
-    }
-    const persisted = await addPersistGeneratedCompose(paths, appName, workdir)
-    if (persisted instanceof Error) {
-      return persisted
-    }
-    files.push(persisted)
-  }
-  return files
 }

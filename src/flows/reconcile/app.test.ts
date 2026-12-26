@@ -14,6 +14,15 @@ import { ingressCreateNginxOperator } from '@/modules/ingress/backends/nginx/ope
 import { reconcileApp } from './app.ts'
 import { reconcileDesiredState } from './desired.ts'
 
+const exampleModel = {
+  services: {
+    web: {
+      image: 'blog',
+      ports: [{ published: '8080', target: 80 }],
+      environment: { URL: 'hexnickk.sh' },
+    },
+  },
+}
 async function fixture(testCtx: TestContext) {
   const root = await mkdtemp(join(tmpdir(), 'jib-reconcile-'))
   testCtx.after(() => rm(root, { recursive: true, force: true }))
@@ -26,7 +35,7 @@ async function fixture(testCtx: TestContext) {
     }),
     paths: pathsGetPaths(root),
   }
-  const model = { services: { web: { image: 'blog', environment: { URL: 'hexnickk.sh' } } } }
+  const model = structuredClone(exampleModel)
   const calls: string[][] = []
   const loadedRoutes: string[][] = []
   let reloadFails = false
@@ -178,14 +187,22 @@ void test('build input changes stay pending after restart and clear only after s
   const fixtureData = await fixture(testCtx)
   const model = fixtureData.model as Record<string, unknown>
   model.services = {
-    web: { image: 'blog', build: { context: '/blog', args: { URL: 'hexnickk.sh' } } },
+    web: {
+      image: 'blog',
+      ports: [{ published: '8080', target: 80 }],
+      build: { context: '/blog', args: { URL: 'hexnickk.sh' } },
+    },
   }
   assert((await fixtureData.run()) instanceof ValidationError)
   assert.equal((await fixtureData.load()).applied.build, undefined)
   assert.equal(await fixtureData.run(true), undefined)
   const before = await fixtureData.load()
   model.services = {
-    web: { image: 'blog', build: { context: '/blog', args: { URL: 'niko.page' } } },
+    web: {
+      image: 'blog',
+      ports: [{ published: '8080', target: 80 }],
+      build: { context: '/blog', args: { URL: 'niko.page' } },
+    },
   }
   assert((await fixtureData.run()) instanceof ValidationError)
   assert.equal((await fixtureData.load()).applied.build, before.applied.build)
@@ -205,7 +222,9 @@ void test('container, health, build, and state failures do not mark failed stage
   assert((await health.run()) instanceof InternalError)
   assert.deepEqual((await health.load()).applied, {})
   const build = await fixture(testCtx)
-  ;(build.model as Record<string, unknown>).services = { web: { build: { context: '/blog' } } }
+  ;(build.model as Record<string, unknown>).services = {
+    web: { ports: [{ published: '8080', target: 80 }], build: { context: '/blog' } },
+  }
   build.failBuild()
   assert((await build.run(true)) instanceof InternalError)
   assert.deepEqual((await build.load()).applied, {})

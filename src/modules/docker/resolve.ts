@@ -121,7 +121,7 @@ function warnPublished(publishing: Map<string, ComposeService>, domains: Domain[
     const original = service.ports.map((port) => JSON.stringify(port)).join(', ')
     const replacements = domains
       .filter((domain) => domain.service === name)
-      .map((domain) => `${domain.port}:${domain.container_port}`)
+      .map((domain) => `127.0.0.1:${domain.port}:${domain.container_port}`)
       .join(', ')
     log.warn(
       `service "${name}" publishes ports in compose (${original}); jib will replace with [${replacements}] via !override at deploy time.`,

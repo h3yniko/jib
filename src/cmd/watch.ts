@@ -1,8 +1,8 @@
-import { watcherRunPollCycle, watcherRunPoller } from '@jib-module/watcher'
 import { configLoad } from '@jib/config'
 import { loggingCreateLogger } from '@jib/logging'
 import { pathsGetPaths } from '@jib/paths'
 import type { ArgumentsCamelCase, CommandModule } from 'yargs'
+import { watcherRunPollCycle, watcherRunPoller } from '@/flows/deploy/poller.ts'
 import { cmdCreateHandler } from './handler.ts'
 
 const cliWatchCommand = {
@@ -21,19 +21,17 @@ async function watchRunCommand(args: ArgumentsCamelCase<{ once?: boolean }>) {
   const log = loggingCreateLogger('watch')
   const getConfig = () => configLoad(paths.configFile)
 
-  if (args.once) {
-    const result = await watcherRunPollCycle({ paths, getConfig, log })
-    if (result instanceof Error) {
-      return result
-    }
-    return
-  }
-
   const abort = new AbortController()
   const shutdown = () => abort.abort()
   process.once('SIGTERM', shutdown)
   process.once('SIGINT', shutdown)
-  return await watcherRunPoller({ paths, getConfig, log }, abort.signal)
+  try {
+    const deps = { paths, getConfig, log, signal: abort.signal }
+    return args.once ? await watcherRunPollCycle(deps) : await watcherRunPoller(deps, abort.signal)
+  } finally {
+    process.off('SIGTERM', shutdown)
+    process.off('SIGINT', shutdown)
+  }
 }
 
 export default cliWatchCommand

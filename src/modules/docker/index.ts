@@ -25,7 +25,8 @@ export {
   dockerInferContainerPort,
   dockerParseComposeServices,
 } from './parse.ts'
-export { dockerFindUnsafeBindMounts, type UnsafeBindMount } from './volume-safety.ts'
+export { dockerSyncOverride } from './routes.ts'
+export { dockerValidateModel } from './model.ts'
 export { dockerComposeFor } from './compose-for.ts'
 export { dockerCollectContainerStatus, type DockerContainerStatus } from './status.ts'
 export { dockerBuildCacheTarget, dockerConfigureBuildCacheResult } from './cache-gc.ts'
@@ -41,10 +42,4 @@ export {
   dockerInspectComposeApp,
   dockerResolveFromCompose,
 } from './resolve.ts'
-export {
-  type ExecParts,
-  dockerExecApp,
-  dockerRunApp,
-  dockerParseExecArgs,
-  dockerParseRunArgs,
-} from './shell.ts'
+export { type ExecParts, dockerExecApp, dockerRunApp } from './shell.ts'
