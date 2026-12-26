@@ -35,7 +35,7 @@ function printLine(line = ''): void {
 function printServices(services: ServiceStatus[]): void {
   printLine('services')
   for (const service of services) {
-    const icon = service.active ? '●' : '○'
+    const icon = service.active ? '✅' : '⚠️'
     printLine(`  ${icon} ${service.name.padEnd(18)} ${service.status}`)
   }
 }
@@ -50,7 +50,7 @@ function printSources(sources: SourceStatus[]): void {
   printLine()
   printLine('sources')
   for (const source of sources) {
-    const warn = source.hasCredential ? '' : '  ⚠ credential missing'
+    const warn = source.hasCredential ? '' : '  ⚠️ credential missing'
     printLine(`  ${source.name.padEnd(18)} ${source.detail}${warn}`)
   }
 }
@@ -110,7 +110,7 @@ async function statusRunCommand() {
   }
   const { machine, services, sources, apps } = snapshot
   for (const warning of machineWarnings(machine)) {
-    printLine(`⚠ ${warning}`)
+    printLine(`⚠️ ${warning}`)
   }
   printLine(`machine · ${machine.hostname}`)
   machineFormatStatus(machine).forEach((line) => printLine(`  ${line}`))

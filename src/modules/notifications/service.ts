@@ -105,5 +105,5 @@ export async function notificationsStatus(ctx: NotificationsContext) {
   }
   const { chatId, dailyAt, timezone } = cfg.notifications
   const token = await notificationsReadToken(ctx)
-  return `notifications: on · Telegram ${chatId}\n  Daily server status: ${dailyAt} ${timezone}\n  Deployments: success and failure\n  Timer: ${await notificationsReadSchedule()}${token instanceof Error || !token ? '\n  ⚠ Bot token unavailable; rerun setup' : ''}`
+  return `notifications: on · Telegram ${chatId}\n  Daily server status: ${dailyAt} ${timezone}\n  Deployments: success and failure\n  Timer: ${await notificationsReadSchedule()}${token instanceof Error || !token ? '\n  ⚠️ Bot token unavailable; rerun setup' : ''}`
 }

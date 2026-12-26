@@ -91,7 +91,7 @@ export async function notificationsNotifyDeployment(
   const log = loggingCreateLogger('notifications')
   try {
     const text = [
-      `${input.success ? '✓' : '⚠'} Jib · ${hostname()} · deployment ${input.success ? 'succeeded' : 'failed'}`,
+      `${input.success ? '✅' : '⚠️'} Jib · ${hostname()} · deployment ${input.success ? 'succeeded' : 'failed'}`,
       `App: ${input.app}`,
       ...(input.ref ? [`Ref: ${input.ref}`] : []),
       `Revision: ${/^[a-f\d]{40,64}$/i.test(input.revision) ? input.revision.slice(0, 8) : input.revision || 'unknown'}`,

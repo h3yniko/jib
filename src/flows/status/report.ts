@@ -44,7 +44,7 @@ export function statusFormatApp(app: AppStatus) {
       : app.containers
           .map((container) => `${container.service}: ${container.state} (${container.status})`)
           .join(', ')
-  return `${ok ? '✓' : '⚠'} ${app.name} — ${state}`
+  return `${ok ? '✅' : '⚠️'} ${app.name} — ${state}`
 }
 
 /** Produces a concise, plain-text report without claiming running containers are healthy. */
@@ -58,27 +58,27 @@ export async function statusCreateDailyReport(ctx: { paths: Paths }, timezone: s
     `Jib · ${machine.hostname}`,
     `Daily status · ${new Intl.DateTimeFormat('en-GB', { timeZone: timezone, dateStyle: 'medium', timeStyle: 'short' }).format(new Date())} ${timezone}`,
     '',
-    ...machineWarnings(machine).map((warning) => `⚠ ${warning}`),
+    ...machineWarnings(machine).map((warning) => `⚠️ ${warning}`),
     '',
     'Machine',
     ...machineFormatStatus(machine),
     '',
     'Jib services',
     ...services.map(
-      (service) => `${service.active ? '✓' : '⚠'} ${service.name} — ${service.status}`,
+      (service) => `${service.active ? '✅' : '⚠️'} ${service.name} — ${service.status}`,
     ),
     '',
     'Sources',
     ...sources.map(
       (source) =>
-        `${source.hasCredential ? '✓' : '⚠'} ${source.name} — credentials ${source.hasCredential ? 'present' : 'missing'}`,
+        `${source.hasCredential ? '✅' : '⚠️'} ${source.name} — credentials ${source.hasCredential ? 'present' : 'missing'}`,
     ),
     ...(sources.length === 0 ? ['(none)'] : []),
     '',
     'Apps',
   ]
   if (apps instanceof Error) {
-    lines.push('⚠ App status unavailable; run jib status on the server')
+    lines.push('⚠️ App status unavailable; run jib status on the server')
   } else {
     for (const app of apps) {
       lines.push(statusFormatApp(app))
